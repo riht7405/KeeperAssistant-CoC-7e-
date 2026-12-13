@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>KeeperAssistant.Web</RootNamespace>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.16" />
+    <!-- Инструмент миграций EF Core (dotnet ef) требует Design в стартовом проекте. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>build;analyzers;runtime;native</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KeeperAssistant.Domain\KeeperAssistant.Domain.csproj" />
+    <ProjectReference Include="..\KeeperAssistant.Contracts\KeeperAssistant.Contracts.csproj" />
+    <ProjectReference Include="..\KeeperAssistant.Infrastructure\KeeperAssistant.Infrastructure.csproj" />
+    <ProjectReference Include="..\KeeperAssistant.Web.Client\KeeperAssistant.Web.Client.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,15 @@
+@page "/logout"
+@rendermode InteractiveServer
+
+<PageTitle>Выход — Ассистент Хранителя</PageTitle>
+
+<div class="auth-card card">
+    <h1>Завершить сессию?</h1>
+    <p class="hint">Вы выйдете из аккаунта на этом устройстве. Данные кампаний остаются на машине Хранителя.</p>
+
+    <form method="post" action="/account/logout" class="logout-actions">
+        <AntiforgeryToken />
+        <button type="submit" class="btn btn-danger">Выйти</button>
+        <a class="btn btn-ghost" href="/">Отмена</a>
+    </form>
+</div>

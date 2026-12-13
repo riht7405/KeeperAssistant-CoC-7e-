@@ -1,0 +1,62 @@
+@page "/register"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.WebUtilities
+
+<PageTitle>Регистрация — Ассистент Хранителя</PageTitle>
+
+<div class="auth-card card">
+    <h1>Регистрация</h1>
+    <p class="hint">Локальный аккаунт на машине Хранителя. Данные никуда не отправляются.</p>
+
+    @if (ErrorText is not null)
+    {
+        <div class="form-error" role="alert">@ErrorText</div>
+    }
+
+    <form method="post" action="/account/register">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        <label>
+            Email
+            <input name="email" type="email" required autocomplete="email" placeholder="keeper@example.ru" />
+        </label>
+        <label>
+            Отображаемое имя
+            <input name="displayName" type="text" required minlength="2" maxlength="64"
+                   autocomplete="nickname" placeholder="Игорь Хранитель" />
+        </label>
+        <label>
+            Пароль
+            <input name="password" type="password" required minlength="8" autocomplete="new-password" />
+        </label>
+        <p class="hint">Пароль — не менее 8 символов. Хранится только хеш (PBKDF2).</p>
+        <button type="submit" class="btn btn-primary btn-block">Создать аккаунт</button>
+    </form>
+
+    <p class="hint">Уже есть аккаунт? <a href="/login">Вход</a>.</p>
+</div>
+
+@code {
+    private string? _returnUrl;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        var query = QueryHelpers.ParseQuery(NavigationManager.ToAbsoluteUri(NavigationManager.Uri).Query);
+        if (query.TryGetValue("returnUrl", out var returnUrl)) _returnUrl = returnUrl.ToString();
+        if (query.TryGetValue("error", out var error)) _error = error.ToString();
+    }
+
+    [Inject] private NavigationManager NavigationManager { get; set; } = default!;
+
+    private string? ReturnUrl => _returnUrl;
+
+    private string? ErrorText => _error switch
+    {
+        "email_taken" => "Пользователь с таким email уже зарегистрирован.",
+        "weak_password" => "Пароль должен содержать не менее 8 символов.",
+        "invalid_email" => "Проверьте адрес email.",
+        "invalid_name" => "Отображаемое имя — от 2 до 64 символов.",
+        _ => "Произошла ошибка. Проверьте данные и попробуйте ещё раз."
+    };
+}

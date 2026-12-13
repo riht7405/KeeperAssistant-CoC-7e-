@@ -1,0 +1,78 @@
+@inherits LayoutComponentBase
+@using System.Reflection
+
+<div class="app-shell">
+    <header class="app-header">
+        <a class="brand" href="/">
+            <svg class="brand-sigil" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <polygon points="32,3 46,9 55,18 61,32 55,46 46,55 32,61 18,55 9,46 3,32 9,18 18,9"
+                         fill="none" stroke="currentColor" stroke-width="2" />
+                <circle cx="32" cy="32" r="10" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <circle cx="32" cy="32" r="3" fill="currentColor" />
+            </svg>
+            <span class="brand-name">Ассистент Хранителя</span>
+            <span class="brand-sub">CoC 7e</span>
+        </a>
+
+        <nav class="header-nav" aria-label="Панели рабочего пространства">
+            <button class="nav-btn" disabled title="Бесконечный холст — Фаза 3 (HTML5 Canvas, Konva.js)">Холст</button>
+            <button class="nav-btn" disabled title="Каталог контента — Фаза 4/5">Каталог</button>
+            <button class="nav-btn" disabled title="Листы сыщиков и карточки NPC — Фаза 1">Листы</button>
+            <button class="nav-btn" disabled title="Чат кампании — Фаза 7">Чат</button>
+            <button class="nav-btn" disabled title="Заметки — Фаза 7">Заметки</button>
+            <button class="nav-btn" disabled title="Настройки кампании — Фаза 1">Настройки</button>
+        </nav>
+
+        <div class="header-user">
+            <AuthorizeView>
+                <Authorized>
+                    <span class="user-chip"
+                          title="@(context.User.HasClaim("guest", "1") ? "Гостевой аккаунт — вход по ссылке-приглашению" : "Зарегистрированный аккаунт")">
+                        <span class="avatar">@Initials(context.User.Identity?.Name)</span>
+                        <span class="user-name">@context.User.Identity?.Name</span>
+                    </span>
+                    <a class="btn btn-ghost btn-sm" href="/logout">Выйти</a>
+                </Authorized>
+                <NotAuthorized>
+                    <a class="btn btn-ghost btn-sm" href="/login">Войти</a>
+                </NotAuthorized>
+            </AuthorizeView>
+        </div>
+    </header>
+
+    <main class="app-workspace">
+        @Body
+    </main>
+
+    <footer class="app-bottombar">
+        <div class="dice-strip" aria-label="Быстрые броски">
+            @foreach (var die in new[] { "d4", "d6", "d8", "d10", "d20", "d100" })
+            {
+                <button class="die-btn" disabled title="Быстрые броски — Фаза 2">@die</button>
+            }
+        </div>
+        <div class="bottombar-note" title="Личные заметки — Фаза 7">Заметки: —</div>
+        <div class="bottombar-right">
+            <ConnectionStatus />
+            <span class="version-chip" title="Фаза 0 «Фундамент» — каркас, аутентификация, модель кампаний">v@(Version) · Фаза 0</span>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private static string? _version;
+
+    private static string Version => _version ??=
+        typeof(MainLayout).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "??";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+}

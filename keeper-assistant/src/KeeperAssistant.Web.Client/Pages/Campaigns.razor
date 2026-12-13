@@ -1,0 +1,172 @@
+@page "/campaigns"
+@rendermode InteractiveAuto
+@inject ApiClient Api
+@inject IJSRuntime Js
+
+<PageTitle>Мои кампании — Ассистент Хранителя</PageTitle>
+
+<div class="page-head">
+    <h1>Мои кампании</h1>
+    <p class="hint">Данные хранятся локально на машине Хранителя.</p>
+</div>
+
+@if (_loading)
+{
+    <p class="loading-line">Открываем книгу записей…</p>
+}
+else if (_notAuthorized)
+{
+    <div class="card placeholder-box">
+        <h1>Нужен вход</h1>
+        <p class="hint">Список кампаний доступен после входа. Игрокам достаточно ссылки-приглашения от Хранителя.</p>
+        <a class="btn btn-primary" href="/login?returnUrl=/campaigns">Войти</a>
+        <a class="btn btn-ghost" href="/register">Регистрация</a>
+    </div>
+}
+else if (_error is not null)
+{
+    <div class="error-banner">@Display.Error(_error)</div>
+    <button class="btn btn-ghost" @onclick="ReloadAsync">Повторить</button>
+}
+else
+{
+    <div class="toolbar" style="margin: 0 0 0.9rem;">
+        <button class="btn btn-ghost" @onclick='() => _showArchived = !_showArchived'>
+            @(_showArchived ? "Скрыть архив" : $"Архив ({_archived.Count})")
+        </button>
+    </div>
+
+    <div class="campaign-list">
+        @if (_active.Count == 0 && _archived.Count == 0)
+        {
+            <div class="card placeholder-box" style="margin: 0;">
+                <h1>Пока ни одной кампании</h1>
+                <p class="hint">Создайте первую кампанию формой ниже или попросите у Хранителя ссылку-приглашение.</p>
+            </div>
+        }
+
+        @foreach (var campaign in _active)
+        {
+            <CampaignRow Campaign="campaign" OnChanged="ReloadAsync" />
+        }
+
+        @if (_showArchived)
+        {
+            @foreach (var campaign in _archived)
+            {
+                <CampaignRow Campaign="campaign" OnChanged="ReloadAsync" />
+            }
+        }
+    </div>
+
+    <div class="card create-card">
+        <h2>Новая кампания</h2>
+        <form @onsubmit="CreateAsync">
+            <div class="inline-fields">
+                <label>
+                    Название
+                    <input @bind="_formName" required maxlength="128" placeholder="Тень над Аркхэмом" />
+                </label>
+                <label>
+                    Сеттинг
+                    <select @bind="_formSetting">
+                        <option value="1920-е">1920-е (классическая эпоха)</option>
+                        <option value="современность">Современность</option>
+                        <option value="другое">Другое</option>
+                    </select>
+                </label>
+            </div>
+            <label>
+                Описание (необязательно)
+                <textarea @bind="_formDescription" rows="2" maxlength="2048"
+                          placeholder="Задумка, состав группы, особые правила"></textarea>
+            </label>
+            @if (_formError is not null)
+            {
+                <div class="form-error">@Display.Error(_formError)</div>
+            }
+            <div>
+                <button type="submit" class="btn btn-primary" disabled="@_creating">
+                    @(_creating ? "Создаём…" : "Создать кампанию")
+                </button>
+            </div>
+        </form>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _notAuthorized;
+    private bool _showArchived;
+    private string? _error;
+    private List<CampaignSummaryDto> _active = [];
+    private List<CampaignSummaryDto> _archived = [];
+
+    private string _formName = "";
+    private string _formSetting = "1920-е";
+    private string? _formDescription;
+    private string? _formError;
+    private bool _creating;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _notAuthorized = false;
+        try
+        {
+            var list = await Api.GetCampaignsAsync();
+            _active = list.Where(c => c.Status == "Active").ToList();
+            _archived = list.Where(c => c.Status == "Archived").ToList();
+        }
+        catch (ApiException ex) when (ex.Status == 401)
+        {
+            _notAuthorized = true;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task CreateAsync()
+    {
+        _formError = null;
+        _creating = true;
+        try
+        {
+            await Api.CreateCampaignAsync(new CreateCampaignRequest(_formName.Trim(), _formDescription?.Trim(), _formSetting));
+            _formName = "";
+            _formDescription = null;
+            await ReloadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _formError = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+        }
+        finally
+        {
+            _creating = false;
+        }
+    }
+}

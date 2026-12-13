@@ -1,0 +1,227 @@
+@page "/campaigns/{Id:guid}"
+@rendermode InteractiveAuto
+@inject ApiClient Api
+@inject NavigationManager Navigation
+@inject IJSRuntime Js
+
+<PageTitle>@(_campaign?.Name ?? "Кампания") — Ассистент Хранителя</PageTitle>
+
+@if (_loading)
+{
+    <p class="loading-line">Разворачиваем карту кампании…</p>
+}
+else if (_error is not null)
+{
+    <div class="card placeholder-box">
+        <h1>Кампания недоступна</h1>
+        <div class="form-error">@Display.Error(_error)</div>
+        <a class="btn btn-ghost" href="/campaigns">К списку кампаний</a>
+    </div>
+}
+else if (_campaign is not null)
+{
+    <div class="page-head">
+        <h1>@_campaign.Name</h1>
+        <span class="campaign-meta">
+            <span class="chip chip-role-@_role.ToLowerInvariant()">@Display.Role(_role)</span>
+            <span class="chip">@_campaign.Setting</span>
+            <span class="chip chip-status-@_campaign.Status.ToLowerInvariant()">@Display.Status(_campaign.Status)</span>
+        </span>
+        <div class="toolbar">
+            <a class="btn btn-ghost btn-sm" href="/campaigns">К списку</a>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_campaign.Description))
+    {
+        <p class="hint" style="margin-top: 0;">@_campaign.Description</p>
+    }
+
+    <div class="campaign-shell">
+        <div class="canvas-placeholder">
+            <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <rect x="6" y="10" width="52" height="44" rx="4" stroke="currentColor" stroke-width="2" />
+                <line x1="6" y1="24" x2="58" y2="24" stroke="currentColor" stroke-width="1.4" />
+                <circle cx="20" cy="38" r="6" stroke="currentColor" stroke-width="1.6" />
+                <rect x="34" y="32" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.6" />
+            </svg>
+            <h2>Бесконечный холст появится здесь</h2>
+            <p>
+                Фаза 3: свободное перемещение и масштабирование, изображения, заметки, токены,
+                связи и фигуры — HTML5 Canvas (Konva.js) через JSInterop, синхронизация через SignalR,
+                до 500 объектов при 60&nbsp;FPS.
+            </p>
+            <p class="section-note">Фаза 1 добавит плавающие окна (листы сыщиков, карточки NPC), Фаза 2 — предложения бросков.</p>
+        </div>
+
+        <aside class="side-panel">
+            <div class="card">
+                <h3>Участники (@_campaign.Members.Count)</h3>
+                <ul class="member-list">
+                    @foreach (var member in _campaign.Members)
+                    {
+                        <li>
+                            <span class="avatar">@Initials(member.DisplayName)</span>
+                            <span>@member.DisplayName</span>
+                            <span class="chip chip-role-@member.Role.ToLowerInvariant()">@Display.Role(member.Role)</span>
+                            @if (member.IsGuest)
+                            {
+                                <span class="chip chip-guest">гость</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            </div>
+
+            @if (_role == "Keeper")
+            {
+                <div class="card">
+                    <h3>Приглашения</h3>
+                    <p class="section-note">Ссылка не угадываема и отзываема. Игрокам не нужна регистрация.</p>
+
+                    <div class="inline-fields">
+                        <label>
+                            Роль
+                            <select @bind="_inviteRole">
+                                <option value="Player">Игрок</option>
+                                <option value="Observer">Наблюдатель</option>
+                            </select>
+                        </label>
+                        <label>
+                            Срок
+                            <select @bind="_inviteTtl">
+                                <option value="7">7 дней</option>
+                                <option value="30">30 дней</option>
+                                <option value="0">Бессрочно</option>
+                            </select>
+                        </label>
+                    </div>
+                    <button class="btn btn-primary btn-block" style="margin-top: 0.4rem;"
+                            disabled="@_inviting" @onclick="CreateInviteAsync">
+                        @(_inviting ? "Создаём…" : "Создать ссылку")
+                    </button>
+
+                    @if (_inviteError is not null)
+                    {
+                        <div class="form-error">@Display.Error(_inviteError)</div>
+                    }
+
+                    @if (_invites.Count > 0)
+                    {
+                        <div style="margin-top: 0.9rem; display: grid; gap: 0.5rem;">
+                            @foreach (var invite in _invites)
+                            {
+                                <div class="invite-item">
+                                    <div>
+                                        <span class="chip">@Display.Role(invite.Role)</span>
+                                        <span class="chip">
+                                            @(invite.ExpiresAt is null ? "бессрочно" : $"до {invite.ExpiresAt.Value.ToLocalTime():dd.MM.yyyy}")
+                                        </span>
+                                    </div>
+                                    <input class="invite-url" readonly value="@InviteUrl(invite.Token)" />
+                                    <div class="invite-actions">
+                                        <button class="btn btn-ghost btn-sm" @onclick='() => CopyInviteAsync(invite.Token)'>Копировать</button>
+                                        <button class="btn btn-danger btn-sm" @onclick='() => RevokeInviteAsync(invite)'>Отозвать</button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private bool _loading = true;
+    private string? _error;
+    private CampaignDetailDto? _campaign;
+    private string _role = "Player";
+    private List<InviteDto> _invites = [];
+
+    private string _inviteRole = "Player";
+    private int _inviteTtl = 30;
+    private string? _inviteError;
+    private bool _inviting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _campaign = await Api.GetCampaignAsync(Id);
+            _role = _campaign.Role;
+            _invites = (_campaign.Invites ?? []).ToList();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task CreateInviteAsync()
+    {
+        _inviteError = null;
+        _inviting = true;
+        try
+        {
+            var invite = await Api.CreateInviteAsync(Id, new CreateInviteRequest(_inviteRole, _inviteTtl));
+            _invites.Insert(0, invite);
+        }
+        catch (ApiException ex)
+        {
+            _inviteError = ex.Code;
+        }
+        finally
+        {
+            _inviting = false;
+        }
+    }
+
+    private async Task CopyInviteAsync(string token)
+    {
+        await Js.InvokeVoidAsync("appInterop.copyToClipboard", InviteUrl(token));
+    }
+
+    private async Task RevokeInviteAsync(InviteDto invite)
+    {
+        if (!await Js.InvokeAsync<bool>("confirm", "Отозвать эту ссылку? Те, кто ещё не вступил, больше не смогут войти."))
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.RevokeInviteAsync(Id, invite.Id);
+            _invites.Remove(invite);
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    private string InviteUrl(string token) =>
+        Navigation.BaseUri.TrimEnd('/') + "/join/" + token;
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "??";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+}

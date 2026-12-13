@@ -1,0 +1,12 @@
+<Project>
+
+  <!-- Общие свойства всех проектов решения «Ассистент Хранителя». -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.1.0</Version>
+    <!-- Инвариантная глобализация: self-contained публикация без зависимости от ICU. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>

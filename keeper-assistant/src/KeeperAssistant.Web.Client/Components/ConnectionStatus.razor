@@ -1,0 +1,36 @@
+@implements IDisposable
+@rendermode InteractiveAuto
+
+<span class="conn @CssState"><span class="conn-dot"></span>@Text</span>
+
+@code {
+    [Inject] private ConnectionStatusService StatusService { get; set; } = default!;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            StatusService.Changed += HandleChanged;
+            await StatusService.StartAsync();
+        }
+    }
+
+    private void HandleChanged() => InvokeAsync(StateHasChanged);
+
+    private string Text => StatusService.State switch
+    {
+        ConnectionState.Connecting => "Соединение…",
+        ConnectionState.Connected => "Связь стабильна",
+        ConnectionState.Reconnecting => "Восстановление связи…",
+        _ => "Связь потеряна · офлайн"
+    };
+
+    private string CssState => StatusService.State switch
+    {
+        ConnectionState.Connected => "conn-ok",
+        ConnectionState.Reconnecting or ConnectionState.Connecting => "conn-warn",
+        _ => "conn-bad"
+    };
+
+    public void Dispose() => StatusService.Changed -= HandleChanged;
+}

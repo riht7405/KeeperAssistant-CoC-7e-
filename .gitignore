@@ -1,0 +1,21 @@
+# Артефакты сборки
+bin/
+obj/
+publish/
+artifacts/
+
+# Локальные данные приложения (SQLite, ключи защиты данных)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Инструменты песочницы
+tools/
+.dotnet/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo

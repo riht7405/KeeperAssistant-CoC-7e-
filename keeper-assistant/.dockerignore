@@ -1,0 +1,13 @@
+bin/
+obj/
+publish/
+data/
+*.db
+*.db-shm
+*.db-wal
+.vs/
+.idea/
+.git/
+tools/
+README.md
+ARCHITECTURE.md

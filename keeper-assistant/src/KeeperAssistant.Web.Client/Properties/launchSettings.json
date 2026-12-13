@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "KeeperAssistant.Web.Client": {
+      "commandName": "Project",
+      "hotReloadEnabled": false
+    }
+  }
+}

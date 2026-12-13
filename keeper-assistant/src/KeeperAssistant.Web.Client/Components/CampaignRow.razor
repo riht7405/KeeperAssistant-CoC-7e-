@@ -1,0 +1,79 @@
+@* Строка кампании в общем списке: заголовок, чипы роли/статуса/сеттинга и действия владельца. *@
+@inject ApiClient Api
+@inject IJSRuntime Js
+<div class="campaign-row @(Campaign.Status == "Archived" ? "is-archived" : "")">
+    <a class="campaign-title" href="/campaigns/@Campaign.Id">@Campaign.Name</a>
+    <span class="campaign-meta">
+        <span class="chip chip-role-@Campaign.Role.ToLowerInvariant()">@Display.Role(Campaign.Role)</span>
+        <span class="chip chip-status-@Campaign.Status.ToLowerInvariant()">@Display.Status(Campaign.Status)</span>
+        <span class="chip">@Campaign.Setting</span>
+    </span>
+    <span class="campaign-updated" title="Обновлено (UTC)">@FormatTime(Campaign.UpdatedAt)</span>
+    <span class="actions">
+        <a class="btn btn-ghost btn-sm" href="/campaigns/@Campaign.Id">Открыть</a>
+        @if (Campaign.Role == "Keeper")
+        {
+            @if (Campaign.Status == "Active")
+            {
+                <button class="btn btn-ghost btn-sm" @onclick='ArchiveAsync'>В архив</button>
+            }
+            else
+            {
+                <button class="btn btn-ghost btn-sm" @onclick='RestoreAsync'>Вернуть</button>
+                <button class="btn btn-danger btn-sm" @onclick='DeleteAsync'>Удалить</button>
+            }
+        }
+    </span>
+</div>
+
+@code {
+    [Parameter] public CampaignSummaryDto Campaign { get; set; } = default!;
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private static string FormatTime(DateTimeOffset time) => time.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+
+    private async Task ArchiveAsync()
+    {
+        try
+        {
+            await Api.ArchiveCampaignAsync(Campaign.Id);
+            await OnChanged.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    private async Task RestoreAsync()
+    {
+        try
+        {
+            await Api.RestoreCampaignAsync(Campaign.Id);
+            await OnChanged.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!await Js.InvokeAsync<bool>("confirm",
+                $"Удалить кампанию «{Campaign.Name}» навсегда? Действие необратимо."))
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.DeleteCampaignAsync(Campaign.Id);
+            await OnChanged.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+}

@@ -1,0 +1,33 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Ошибка — Ассистент Хранителя</PageTitle>
+
+<div class="card placeholder-box">
+    <h1>Что-то пошло не так</h1>
+    <h2>При обработке запроса возникла ошибка.</h2>
+
+    @if (ShowRequestId)
+    {
+        <p>
+            <strong>Идентификатор запроса:</strong> <code>@RequestId</code>
+        </p>
+    }
+
+    <p class="hint">
+        В среде разработки на странице отображается подробная диагностика.
+        Для self-hosted эксплуатации включать режим Development не требуется.
+    </p>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

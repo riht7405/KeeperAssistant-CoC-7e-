@@ -1,0 +1,84 @@
+@page "/join/{Token}"
+@rendermode InteractiveServer
+
+<PageTitle>Приглашение в кампанию — Ассистент Хранителя</PageTitle>
+
+<div class="auth-card card">
+    @if (Precheck is null)
+    {
+        <p class="hint">Проверяем ссылку-приглашение…</p>
+    }
+    else if (!Precheck.Succeeded)
+    {
+        <h1>Ссылка недействительна</h1>
+        <div class="form-error" role="alert">@ErrorText</div>
+        <p class="hint">Запросите новую ссылку-приглашение у Хранителя кампании.</p>
+        <a class="btn btn-ghost btn-block" href="/">На главную</a>
+    }
+    else
+    {
+        <h1>Приглашение в кампанию</h1>
+        <p class="campaign-line">«@Precheck.Campaign!.Name»</p>
+        <p class="hint">Сеттинг: @Precheck.Campaign.Setting · Роль: @RoleText</p>
+
+        @if (ErrorText is not null)
+        {
+            <div class="form-error" role="alert">@ErrorText</div>
+        }
+
+        <form method="post" action="/account/join">
+            <AntiforgeryToken />
+            <input type="hidden" name="token" value="@Token" />
+
+            <label>
+                Отображаемое имя
+                <input name="displayName" type="text" minlength="2" maxlength="64"
+                       placeholder="Как вас будут звать за столом" />
+            </label>
+            <p class="hint">Если вы уже вошли в аккаунт — поле игнорируется, вы вступите текущим аккаунтом.</p>
+
+            @if (Precheck.NeedsPassword)
+            {
+                <label>
+                    Пароль доступа к кампании
+                    <input name="accessPassword" type="password" autocomplete="off" />
+                </label>
+            }
+
+            <button type="submit" class="btn btn-primary btn-block">Присоединиться</button>
+        </form>
+    }
+</div>
+
+@code {
+    /// <summary>Секретная часть ссылки /join/&lt;token&gt;.</summary>
+    [Parameter] public string Token { get; set; } = "";
+
+    [Inject] private InviteService Invites { get; set; } = default!;
+
+    private InvitePrecheck? Precheck { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Пароль доступа запрашивается формой; здесь — только проверка ссылки.
+        Precheck = await Invites.PrecheckAsync(Token, null);
+    }
+
+    private string RoleText => Precheck?.Role switch
+    {
+        Domain.Enums.CampaignRole.Player => "Игрок",
+        Domain.Enums.CampaignRole.Observer => "Наблюдатель",
+        _ => "—"
+    };
+
+    private string? ErrorText => Precheck?.ErrorCode switch
+    {
+        "invite_not_found" => "Приглашение не найдено. Проверьте ссылку — она могла быть перевведена с ошибкой.",
+        "invite_revoked" => "Ссылка отозвана Хранителем.",
+        "invite_expired" => "Срок действия ссылки истёк.",
+        "campaign_inactive" => "Кампания заархивирована и недоступна.",
+        "bad_password" => "Неверный пароль доступа к кампании.",
+        "invalid_name" => "Укажите отображаемое имя — от 2 до 64 символов.",
+        _ => Precheck?.ErrorCode is null ? null : "Произошла ошибка. Попробуйте ещё раз."
+    };
+}

@@ -1,0 +1,55 @@
+@page "/login"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.WebUtilities
+
+<PageTitle>Вход — Ассистент Хранителя</PageTitle>
+
+<div class="auth-card card">
+    <h1>Вход</h1>
+    <p class="hint">Локальный вход Хранителя и зарегистрированных игроков.</p>
+
+    @if (ErrorText is not null)
+    {
+        <div class="form-error" role="alert">@ErrorText</div>
+    }
+
+    <form method="post" action="/account/login">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        <label>
+            Email
+            <input name="email" type="email" required autocomplete="email" placeholder="keeper@example.ru" />
+        </label>
+        <label>
+            Пароль
+            <input name="password" type="password" required autocomplete="current-password" />
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Войти</button>
+    </form>
+
+    <p class="hint">Нет аккаунта? <a href="/register">Регистрация</a>.
+        Игрокам — по <a href="/">ссылке-приглашению</a> от Хранителя, без регистрации.</p>
+</div>
+
+@code {
+    private string? _returnUrl;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        var query = QueryHelpers.ParseQuery(NavigationManager.ToAbsoluteUri(NavigationManager.Uri).Query);
+        if (query.TryGetValue("returnUrl", out var returnUrl)) _returnUrl = returnUrl.ToString();
+        if (query.TryGetValue("error", out var error)) _error = error.ToString();
+    }
+
+    [Inject] private NavigationManager NavigationManager { get; set; } = default!;
+
+    private string? ReturnUrl => _returnUrl;
+
+    private string? ErrorText => _error switch
+    {
+        "bad_credentials" => "Неверный email или пароль.",
+        "bad_session" => "Сессия недействительна, войдите заново.",
+        _ => "Произошла ошибка. Проверьте данные и попробуйте ещё раз."
+    };
+}

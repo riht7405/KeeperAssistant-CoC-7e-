@@ -1,0 +1,62 @@
+@page "/"
+
+<PageTitle>Ассистент Хранителя — Call of Cthulhu 7e</PageTitle>
+
+<section class="hero">
+    <svg class="hero-sigil" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <polygon points="32,3 46,9 55,18 61,32 55,46 46,55 32,61 18,55 9,46 3,32 9,18 18,9"
+                 fill="none" stroke="currentColor" stroke-width="1.6" />
+        <circle cx="32" cy="32" r="12" fill="none" stroke="currentColor" stroke-width="1.4" />
+        <circle cx="32" cy="32" r="3.5" fill="currentColor" />
+        <line x1="32" y1="20" x2="32" y2="8" stroke="currentColor" stroke-width="1.2" />
+        <line x1="32" y1="44" x2="32" y2="56" stroke="currentColor" stroke-width="1.2" />
+        <line x1="20" y1="32" x2="8" y2="32" stroke="currentColor" stroke-width="1.2" />
+        <line x1="44" y1="32" x2="56" y2="32" stroke="currentColor" stroke-width="1.2" />
+    </svg>
+    <h1>Ассистент Хранителя тайных знаний</h1>
+    <p class="lead">
+        Self-hosted инструмент для ведения сессий Call of Cthulhu 7e: кампании, листы сыщиков,
+        бесконечный холст, движок бросков и полная база Книги Хранителя. Данные остаются
+        на машине Хранителя, без внешних сервисов и телеметрии.
+    </p>
+    <div class="hero-actions">
+        <a class="btn btn-primary" href="/campaigns">Мои кампании</a>
+        <a class="btn btn-ghost" href="/login">Вход</a>
+        <a class="btn btn-ghost" href="/register">Регистрация</a>
+    </div>
+    <AuthorizeView>
+        <Authorized>
+            <p class="session-line">Сессия активна: @context.User.Identity?.Name</p>
+        </Authorized>
+        <NotAuthorized>
+            <p class="session-line">Игрокам не нужна регистрация: вход по ссылке-приглашению от Хранителя.</p>
+        </NotAuthorized>
+    </AuthorizeView>
+</section>
+
+<section class="phase-grid" aria-label="Дорожная карта">
+    <article class="phase-card phase-done">
+        <h2>Фаза 0 · Фундамент</h2>
+        <p>Решение со слоями, EF Core + SQLite с миграциями, каркас Blazor Auto SPA, аутентификация и модель кампаний, self-contained упаковка. <strong>Готово.</strong></p>
+    </article>
+    <article class="phase-card">
+        <h2>Фаза 1 · SPA кампании и акторы</h2>
+        <p>Пространство кампании, листы сыщиков и карточки NPC как плавающие окна, шаблоны и клонирование.</p>
+    </article>
+    <article class="phase-card">
+        <h2>Фаза 2 · Движок бросков</h2>
+        <p>Математика 7e: уровни успеха, бонус/штраф-кубы, SAN, встречные и pushed-броски, предложения бросков.</p>
+    </article>
+    <article class="phase-card">
+        <h2>Фаза 3 · Холст</h2>
+        <p>Бесконечный холст на HTML5 Canvas (Konva.js через JSInterop) — 500 объектов при 60 FPS, синхронизация через SignalR.</p>
+    </article>
+    <article class="phase-card">
+        <h2>Фаза 4 · База контента и вики</h2>
+        <p>Полная база Книги Хранителя: монстры, оружие, книги, заклинания, артефакты, правила, с поиском FTS.</p>
+    </article>
+    <article class="phase-card">
+        <h2>Фаза 5+ · Игра</h2>
+        <p>Перенос контента в кампанию drag-n-drop, игровой экран, хендауты, сцены, чат, заметки, права и полировка.</p>
+    </article>
+</section>

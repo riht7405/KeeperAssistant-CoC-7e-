@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KeeperAssistant.Contracts/KeeperAssistant.Contracts.csproj" />
+    <Project Path="src/KeeperAssistant.Domain/KeeperAssistant.Domain.csproj" />
+    <Project Path="src/KeeperAssistant.Infrastructure/KeeperAssistant.Infrastructure.csproj" />
+    <Project Path="src/KeeperAssistant.Web.Client/KeeperAssistant.Web.Client.csproj" />
+    <Project Path="src/KeeperAssistant.Web/KeeperAssistant.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KeeperAssistant.Tests/KeeperAssistant.Tests.csproj" />
+  </Folder>
+</Solution>
