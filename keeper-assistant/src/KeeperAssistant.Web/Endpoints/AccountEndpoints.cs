@@ -1,5 +1,6 @@
 using KeeperAssistant.Domain.Entities;
 using KeeperAssistant.Infrastructure.Persistence;
+using KeeperAssistant.Infrastructure.Realtime;
 using KeeperAssistant.Infrastructure.Services;
 using KeeperAssistant.Web.Services;
 using Microsoft.AspNetCore.Antiforgery;
@@ -75,7 +76,8 @@ public static class AccountEndpoints
     }
 
     private static async Task<IResult> JoinAsync(
-        HttpContext http, InviteService invites, AuthService auth, IAntiforgery antiforgery)
+        HttpContext http, InviteService invites, AuthService auth,
+        IRealtimeBroadcaster broadcaster, IAntiforgery antiforgery)
     {
         await antiforgery.ValidateRequestAsync(http);
         var form = await http.Request.ReadFormAsync();
@@ -94,9 +96,13 @@ public static class AccountEndpoints
             }
 
             var join = await invites.JoinAsync(userId, token, accessPassword);
-            return join.Succeeded
-                ? Results.Redirect($"/campaigns/{join.Campaign!.Id}")
-                : Results.Redirect($"{joinUrl}?error={Uri.EscapeDataString(join.ErrorCode!)}");
+            if (!join.Succeeded)
+            {
+                return Results.Redirect($"{joinUrl}?error={Uri.EscapeDataString(join.ErrorCode!)}");
+            }
+
+            await NotifyCampaignAboutNewMemberAsync(broadcaster, join);
+            return Results.Redirect($"/campaigns/{join.Campaign!.Id}");
         }
 
         // Простой режим без регистрации: создаём гостевой аккаунт (ТЗ п. 0.4).
@@ -117,6 +123,14 @@ public static class AccountEndpoints
         }
 
         await AuthSignIn.SignInAsync(http, guest);
+        await NotifyCampaignAboutNewMemberAsync(broadcaster, guestJoin);
         return Results.Redirect($"/campaigns/{guestJoin.Campaign!.Id}");
     }
+
+    /// <summary>Новый участник вступил (не повторный вход) — все клиенты кампании мгновенно
+    /// перечитывают состав (ТЗ п. 4.15, 6). Повторное вступление не тревожит никого.</summary>
+    private static Task NotifyCampaignAboutNewMemberAsync(IRealtimeBroadcaster broadcaster, JoinResult join) =>
+        join.Campaign is not null && !join.AlreadyMember
+            ? broadcaster.CampaignChangedAsync(join.Campaign.Id)
+            : Task.CompletedTask;
 }

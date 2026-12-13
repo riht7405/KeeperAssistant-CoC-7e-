@@ -38,4 +38,7 @@ public sealed class Campaign
     public List<CampaignMember> Members { get; set; } = [];
 
     public List<CampaignInvite> Invites { get; set; } = [];
+
+    /// <summary>Акторы кампании: сыщики, NPC, монстры (Фаза 1.4).</summary>
+    public List<Actor> Actors { get; set; } = [];
 }

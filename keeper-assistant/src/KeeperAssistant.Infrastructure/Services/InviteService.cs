@@ -129,7 +129,7 @@ public sealed class InviteService(
 
         await using var db = await dbFactory.CreateDbContextAsync();
 
-        if (!await IsKeeperAsync(db, campaignId, byUserId)) return CreateInviteResult.Fail("forbidden");
+        if (!await CampaignService.IsKeeperAsync(db, campaignId, byUserId)) return CreateInviteResult.Fail("forbidden");
 
         var invite = new CampaignInvite
         {
@@ -150,7 +150,7 @@ public sealed class InviteService(
     {
         await using var db = await dbFactory.CreateDbContextAsync();
 
-        if (!await IsKeeperAsync(db, campaignId, byUserId)) return [];
+        if (!await CampaignService.IsKeeperAsync(db, campaignId, byUserId)) return [];
 
         var invites = await db.CampaignInvites
             .AsNoTracking()
@@ -166,7 +166,7 @@ public sealed class InviteService(
     {
         await using var db = await dbFactory.CreateDbContextAsync();
 
-        if (!await IsKeeperAsync(db, campaignId, byUserId)) return false;
+        if (!await CampaignService.IsKeeperAsync(db, campaignId, byUserId)) return false;
 
         var invite = await db.CampaignInvites
             .FirstOrDefaultAsync(i => i.Id == inviteId && i.CampaignId == campaignId);
@@ -189,11 +189,4 @@ public sealed class InviteService(
             .FirstOrDefaultAsync(i => i.Token == token.Trim());
     }
 
-    private static async Task<bool> IsKeeperAsync(AppDbContext db, Guid campaignId, Guid userId)
-    {
-        return await db.CampaignMembers.AnyAsync(m =>
-            m.CampaignId == campaignId &&
-            m.UserId == userId &&
-            m.Role == CampaignRole.Keeper);
-    }
 }

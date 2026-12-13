@@ -1,0 +1,97 @@
+@* Хост модальных окон рабочего пространства (ТЗ п. 1.3, 4.2): единая точка рендера
+   модалок по спецификации WorkspaceUiState.CurrentModal. Фон-заслонка закрывает
+   окно только для подтверждений; формы закрываются явными кнопками. *@
+@inject WorkspaceUiState Ui
+
+@if (Ui.CurrentModal is { } modal)
+{
+    <div class="modal-overlay" @onclick="OnOverlayClick">
+        <div class="modal-slot" @onclick="StopPropagation" @onclick:stopPropagation="true">
+            @switch (modal.Kind)
+            {
+                case "createActor":
+                    <CreateActorModal CampaignId="CampaignId"
+                                      Members="Members"
+                                      Created="OnActorCreated"
+                                      Cancelled="CloseModal" />
+                    break;
+
+                case "campaignSettings":
+                    if (Campaign is not null)
+                    {
+                        <CampaignSettingsModal Campaign="Campaign"
+                                               Saved="OnSettingsSaved"
+                                               Cancelled="CloseModal" />
+                    }
+                    break;
+
+                case "confirmDeleteActor":
+                    <ConfirmModal Title="Удалить актора?"
+                                  Text="@DeleteText()"
+                                  ConfirmLabel="Удалить"
+                                  Confirmed="ConfirmDeleteActorAsync"
+                                  Cancelled="CloseModal" />
+                    break;
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    [Parameter] public CampaignDetailDto? Campaign { get; set; }
+
+    [Parameter] public IReadOnlyList<MemberDto> Members { get; set; } = [];
+
+    /// <summary>Список акторов для поиска имени в подтверждении удаления.</summary>
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    /// <summary>Создание актора завершено — страница открывает окно и обновляет список.</summary>
+    [Parameter] public EventCallback<ActorSummaryDto> ActorCreated { get; set; }
+
+    /// <summary>Настройки кампании сохранены — страница перечитывает данные.</summary>
+    [Parameter] public EventCallback SettingsSaved { get; set; }
+
+    /// <summary>Подтверждено удаление актора — страница исполняет удаление.</summary>
+    [Parameter] public EventCallback<Guid> DeleteActorConfirmed { get; set; }
+
+    private void StopPropagation() { /* обработчик только для stopPropagation */ }
+
+    private void OnOverlayClick()
+    {
+        if (Ui.CurrentModal?.Kind == "confirmDeleteActor")
+        {
+            Ui.CloseModal();
+        }
+    }
+
+    private void CloseModal() => Ui.CloseModal();
+
+    private string DeleteText()
+    {
+        var actor = Actors.FirstOrDefault(a => a.Id == Ui.CurrentModal?.ActorId);
+        return actor is not null
+            ? $"Актор «{actor.Name}» и его лист будут удалены навсегда. Связи с холстом появятся в Фазе 3."
+            : "Актор и его лист будут удалены навсегда.";
+    }
+
+    private async Task ConfirmDeleteActorAsync()
+    {
+        var actorId = Ui.CurrentModal?.ActorId ?? Guid.Empty;
+        Ui.CloseModal();
+        await DeleteActorConfirmed.InvokeAsync(actorId);
+    }
+
+    private async Task OnActorCreated(ActorSummaryDto actor)
+    {
+        Ui.CloseModal();
+        await ActorCreated.InvokeAsync(actor);
+    }
+
+    private async Task OnSettingsSaved(CampaignDetailDto campaign)
+    {
+        Ui.CloseModal();
+        await SettingsSaved.InvokeAsync();
+    }
+}

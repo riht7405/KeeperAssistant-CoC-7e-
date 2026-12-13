@@ -169,3 +169,120 @@ Web → всё; Web.Client → Contracts (никогда — Infrastructure/EF: 
   ошибок в консоли.
 - Self-contained публикация linux-x64 (82 МБ, один исполняемый файл + `wwwroot`):
   запуск, автоприменение миграций, `/api/health` — ok.
+
+---
+
+# Фаза 1 «Кампания-SPA и акторы» — архитектурные решения
+
+## 9. Слои Фазы 1
+
+```
+Domain:        Entities/Actor (+Campaign.Actors), Enums/ActorType, Models/ActorStats,
+               ActorSkills, ActorGear, ActorNarrative, Rules/DerivedRules,
+               Templates/ActorTemplates
+Infrastructure: Persistence/Configurations/ActorConfiguration (JSON-колонки),
+               Services/ActorService (доступ, CRUD, клон, привязка, портреты),
+               Services/CampaignService.UpdateAsync, Files/IActorFileStore + ActorFileStore,
+               Realtime/IRealtimeBroadcaster (интерфейс без SignalR-зависимости)
+Contracts:     ActorSummaryDto/ActorDetailDto (+Stats/Derived/Gear/Narrative),
+               запросы Create/Update/Bind, CampaignOptionsDto/CampaignEditRequest,
+               события ActorChangedDto/PresenceDto/PresenceChangeDto
+Web:           Endpoints/ActorEndpoints (+/campaigns/{id}/update, портреты, шаблоны),
+               Hubs/CampaignHub (группа кампании, присутствие),
+               Services/SignalrRealtimeBroadcaster (реализация IRealtimeBroadcaster)
+Web.Client:    Pages/CampaignDetail → SPA-пространство,
+               Components/Workspace/{FloatingWindow, ActorWindow, ActorsPanel, ActorGroup,
+               RollsPanel, ModalHost, CreateActorModal, CampaignSettingsModal, ConfirmModal},
+               Services/{WorkspaceUiState, CampaignRealtimeService}, app.js (floatingWin, kaStorage)
+```
+
+## 10. Решение №3 в действии: Actor на JSON-колонках
+
+`ActorStats`, `ActorSkills`, `ActorGear`, `ActorNarrative` — собственные типы EF Core
+с `OwnsOne(...).ToJson()` (архитектурное решение №3 из Architecture Review):
+
+- навыки — произвольный список «название → значение» без жёсткой схемы;
+- оружие/снаряжение/способности/заклинания/состояния/эффекты — гибкие коллекции;
+- состав полей листа меняется без миграций схемы;
+- точечные запросы по элементам коллекций транслируются в json_extract
+  (покрыто тестом `ActorJsonTests.Skills_AreQueryable_ThroughJson`).
+
+В реляционных колонках остаются только то, что нужно для выборки и прав доступа:
+id, кампания, тип, имя, `PlayerId`, флаги `VisibleToPlayers`/`PlayerEditable`,
+`PortraitPath`, заметки (скрытые поля Хранителя и игрока), отметки времени.
+
+## 11. Автопересчёт производных (ТЗ п. 1.4)
+
+`Domain.Rules.DerivedRules` — чистые функции «Книги Хранителя» (7-я ред.), покрытые
+таблицей тестов: ПЗ = (ВЫН+ТЕЛ)/10; ПМ = МОЩ/5; РАС при создании = МОЩ (кап 99 — потолок
+без знаний Мифов Ктулху); Уклонение = 1/2 ЛВК; БкУ/Компл — таблица суммы СИЛ+ТЕЛ
+(–2 … +6D6); СКО — сравнение СИЛ и ЛВК с ТЕЛ (7/8/9). У чудовищ РАС не отслеживается
+(«РАС –») и Удача не используется. Хранятся только текущие значения ПЗ/ПМ/РАС/Удачи:
+при изменении характеристик сервер зажимает токи в новые максимумы (`RecalculateVitals`),
+БкУ/Компл/СКО/Уклонение вычисляются на лету в DTO.
+
+## 12. Разграничение доступа к акторам (ТЗ п. 1.8, 4.4)
+
+`ActorService.ComputeAccess` — матрица прав, единая для API и SignalR-потоков:
+
+| Кто | Доступ |
+|---|---|
+| Хранитель | все акторы: полный лист + скрытые заметки, правки, клонирование, удаление, привязка, флаги |
+| Привязанный игрок | свой сыщик всегда; лист целиком без заметок Хранителя; правки — если `PlayerEditable` |
+| Другой игрок | актор виден, если Хранитель открыл его (`VisibleToPlayers`); полный лист — дополнительно при `ShareSheetsBetweenPlayers`, иначе карточка vitals |
+| Наблюдатель | акторы недоступны (ТЗ п. 3: только игровой экран) |
+
+Очистка выполняется на сервере при построении `ActorDetailDto`: чужим игрокам не
+уходят ни навыки/повествование, ни заметки Хранителя — ни через API, ни через эфир.
+
+## 13. Реальное время Фазы 1 (ТЗ п. 6)
+
+- **`/hubs/campaign`** ([Authorize]): при подключении клиент передаёт `?campaignId=`,
+  сервер проверяет членство и добавляет соединение в группу `campaign:{id}`;
+  не-участник отключается.
+- **Присутствие**: в памяти хаба (campaignId → connectionId → userId); новичок получает
+  снимок онлайн-состава, группе рассылаются `memberPresence` (онлайн/офлайн).
+- **`actorChanged { actorId, kind }`**: в эфире только идентификаторы (приватность) —
+  каждый клиент сам перечитывает актора у API и получает свою очищенную копию.
+- **`campaignChanged`**: после сохранения настроек кампании — окна и списки
+  перечитываются у всех без перезахода (например, смена «листы между игроками»
+  мгновенно сужает/расширяет открытые листы).
+- Клиент (`CampaignRealtimeService`) открывается только в WASM
+  (`OperatingSystem.IsBrowser()`): в Server-фазе пререндера каналы не создаются.
+- Изменяющие операции Infrastructure уведомляют через `IRealtimeBroadcaster` —
+  слой не знает о SignalR; в Web реализация на `IHubContext<CampaignHub>`, в тестах —
+  recording-двойник.
+
+## 14. Фреймворк поверхностей (ТЗ п. 1.3, 4.2)
+
+- **`WorkspaceUiState`** (scoped в WASM): открытые окна (геометрия, z-порядок,
+  свёрнутость), левая/правая панели, текущая модалка. Раскладка сохраняется в
+  localStorage по ключу `ka:workspace:{campaignId}:{userId}` с дебаунсом 500 мс —
+  состояние рабочего пространства переживает перезаход (ТЗ п. 4.2).
+- **`FloatingWindow.razor`**: перетаскивание за шапку и resize за угол исполняются в
+  JS (`app.js/floatingWin`) без ре-рендеров Blazor на каждый кадр; .NET получает
+  итоговую геометрию (`offsetLeft/Top` относительно рабочей области) по pointerup.
+- **`ActorWindow.razor`**: один компонент — две компоновки: полный лист сыщика и
+  компактная карточка NPC/монстра; чужой закрытый лист автоматически превращается в
+  карточку vitals (сервер не присылает навыки/повествование).
+- **Модалки**: `ModalHost` рендерит по `ModalSpec` мастера создания актора (тип,
+  шаблон, бросок 3d6×5, привязка), настроек кампании и подтверждений удаления.
+
+## 15. Портреты и файлы (ТЗ п. 1.5, 9)
+
+`IActorFileStore` (Infrastructure) хранит портреты в `data/uploads/actors/{actorId}.{ext}`
+рядом с базой — офлайн, без внешних сервисов. Загрузка: POST multipart с антифоргери-заголовком,
+лимит 2 МБ, форматы PNG/JPEG/WebP/GIF; выдача — GET с проверкой доступа и
+`Cache-Control: private`. Путь в БД — только «uploads/actors/…» (защита от traversal).
+
+## 16. Известные упрощения Фазы 1 (сознательные, не дефекты)
+
+1. Список `HttpClient` self-call во время пререндера сохранён (заметка Фазы 0) —
+   заменяется на `PersistentComponentState`-сериализацию в последующих фазах.
+2. Присутствие хранится в памяти процесса: перезапуск обнуляет «онлайн» до
+   следующего сигнала участников (для self-hosted одного процесса — приемлемо).
+3. Броски характеристик мастера создания выполняются на клиенте (офлайн-режим);
+   в Фазе 2 броски уходят на серверный движок с журналом.
+4. Клонирование не копирует портрет и привязку: клон не принадлежит игроку-оригинала.
+5. Полное редактирование настроек кампании (правка `Edition`) скрыто — редакция
+   в MVP фиксирована «7e» (ТЗ п. 4.1).

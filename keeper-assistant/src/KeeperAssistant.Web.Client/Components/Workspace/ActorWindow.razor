@@ -1,0 +1,796 @@
+@* Лист сыщика (ТЗ п. 1.5) и карточка NPC/монстра (ТЗ п. 1.6) — содержимое плавающего окна.
+   Единая структура актора, разная компоновка: у сыщика — полный лист (навыки, снаряжение,
+   биография, убеждения, заметки), у NPC/монстра — компактная карточка (vitals, оружие,
+   способности, описание). Очистка по ролям выполнена на сервере: чужой лист без полного
+   доступа приходит карточкой vitals без повествования и навыков.
+   Правки автосохраняются (ТЗ п. 7), vitals меняются кнопками −/+ одним действием (п. 4.4). *@
+@implements IDisposable
+@inject ApiClient Api
+@inject CampaignRealtimeService Realtime
+@inject WorkspaceUiState Ui
+
+<div class="asheet @(IsCard ? "asheet-card" : "")">
+    @if (_loading)
+    {
+        <p class="loading-line">Раскрываем лист…</p>
+    }
+    else if (_error is not null)
+    {
+        <div class="form-error">@Display.Error(_error)</div>
+        <button class="btn btn-ghost btn-sm" @onclick="ReloadAsync">Повторить</button>
+    }
+    else if (_detail is not null)
+    {
+        @* ── Шапка листа: портрет, имя, чипы ── *@
+        <div class="asheet-head">
+            <div class="asheet-portrait">
+                @if (_detail.HasPortrait)
+                {
+                    <img src="@($"{Api.PortraitUrl(_detail.Id)}?v={_portraitVersion}")" alt="Портрет: @_detail.Name" />
+                }
+                else
+                {
+                    <span class="portrait-fallback">@Initials(_detail.Name)</span>
+                }
+                @if (CanEdit)
+                {
+                    <label class="portrait-upload btn btn-ghost btn-sm">
+                        Портрет
+                        <InputFile OnChange="OnPortraitSelected" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+                    </label>
+                }
+            </div>
+
+            <div class="asheet-headline">
+                @if (CanEdit)
+                {
+                    <input class="asheet-name-input" @bind="_name" maxlength="128" @bind:after="SaveNameAsync" />
+                }
+                else
+                {
+                    <h3 class="asheet-name">@_detail.Name</h3>
+                }
+                <div class="asheet-chips">
+                    <span class="chip chip-actor-@_detail.Type.ToLowerInvariant()">@Display.ActorType(_detail.Type)</span>
+                    @if (_detail.PlayerName is not null)
+                    {
+                        <span class="chip" title="Игрок, управляющий сыщиком">@_detail.PlayerName</span>
+                    }
+                    @if (!_detail.PlayerEditable && _detail.Type == "Pc")
+                    {
+                        <span class="chip chip-locked" title="Правки игрока закрыты — лист ведёт Хранитель">лист ведёт Хранитель</span>
+                    }
+                    @if (!HasFullData)
+                    {
+                        <span class="chip chip-limited">только основное</span>
+                    }
+                </div>
+            </div>
+        </div>
+
+        @if (!HasFullData)
+        {
+            <p class="section-note">Хранитель открыл карточку без полного листа: навыки и история скрыты.</p>
+        }
+
+        @* ── Vitals: ПЗ / ПМ / РАС / Удача / Уклонение / БкУ / Компл / СКО ──
+           У чудовищ рассудок не отслеживается («РАС –») и Удача не используется — по Книге Хранителя. *@
+        <div class="vitals-grid">
+            <div class="vital">
+                <span class="vital-label">ПЗ</span>
+                <span class="vital-value">@_detail.Stats.Hp<span class="vital-max">/@_detail.Derived.HpMax</span></span>
+                @if (CanEdit)
+                {
+                    <span class="stepper">
+                        <button title="−1 ПЗ" @onclick='() => StepVitalAsync("hp", -1)'>−</button>
+                        <button title="+1 ПЗ" @onclick='() => StepVitalAsync("hp", 1)'>+</button>
+                    </span>
+                }
+            </div>
+            <div class="vital">
+                <span class="vital-label">ПМ</span>
+                <span class="vital-value">@_detail.Stats.Mp<span class="vital-max">/@_detail.Derived.MpMax</span></span>
+                @if (CanEdit)
+                {
+                    <span class="stepper">
+                        <button title="−1 ПМ" @onclick='() => StepVitalAsync("mp", -1)'>−</button>
+                        <button title="+1 ПМ" @onclick='() => StepVitalAsync("mp", 1)'>+</button>
+                    </span>
+                }
+            </div>
+            @if (!IsMonster)
+            {
+                <div class="vital">
+                    <span class="vital-label">РАС</span>
+                    <span class="vital-value">@_detail.Stats.San</span>
+                    @if (CanEdit)
+                    {
+                        <span class="stepper">
+                            <button title="−1 РАС" @onclick='() => StepVitalAsync("san", -1)'>−</button>
+                            <button title="+1 РАС" @onclick='() => StepVitalAsync("san", 1)'>+</button>
+                        </span>
+                    }
+                </div>
+                <div class="vital">
+                    <span class="vital-label">Удача</span>
+                    <span class="vital-value">@_detail.Stats.Luck</span>
+                    @if (CanEdit)
+                    {
+                        <span class="stepper">
+                            <button title="−1 Удача" @onclick='() => StepVitalAsync("luck", -1)'>−</button>
+                            <button title="+1 Удача" @onclick='() => StepVitalAsync("luck", 1)'>+</button>
+                        </span>
+                    }
+                </div>
+            }
+            <div class="vital">
+                <span class="vital-label">Уклонение</span>
+                <span class="vital-value">@_detail.Derived.Dodge</span>
+            </div>
+            <div class="vital">
+                <span class="vital-label">БкУ</span>
+                <span class="vital-value">@_detail.Derived.Db</span>
+            </div>
+            <div class="vital">
+                <span class="vital-label">Компл</span>
+                <span class="vital-value">@FormatBuild(_detail.Derived.Build)</span>
+            </div>
+            <div class="vital">
+                <span class="vital-label">СКО</span>
+                <span class="vital-value">@_detail.Derived.Move</span>
+            </div>
+        </div>
+
+        @if (_detail.Gear.Conditions.Count > 0)
+        {
+            <div class="condition-strip">
+                @foreach (var condition in _detail.Gear.Conditions)
+                {
+                    <span class="chip chip-condition">@condition</span>
+                }
+            </div>
+        }
+
+        @if (HasFullData)
+        {
+            @* ── Характеристики ── *@
+            <div class="asheet-section">
+                <h4>Характеристики</h4>
+                <div class="char-grid">
+                    <label>СИЛ <input type="number" min="0" max="999" @bind="_str" @bind:after="QueueSaveAsync" /></label>
+                    <label>ВЫН <input type="number" min="0" max="999" @bind="_con" @bind:after="QueueSaveAsync" /></label>
+                    <label>ТЕЛ <input type="number" min="0" max="999" @bind="_siz" @bind:after="QueueSaveAsync" /></label>
+                    <label>ЛВК <input type="number" min="0" max="999" @bind="_dex" @bind:after="QueueSaveAsync" /></label>
+                    <label>НАР <input type="number" min="0" max="999" @bind="_app" @bind:after="QueueSaveAsync" /></label>
+                    <label>ИНТ <input type="number" min="0" max="999" @bind="_int" @bind:after="QueueSaveAsync" /></label>
+                    <label>МОЩ <input type="number" min="0" max="999" @bind="_pow" @bind:after="QueueSaveAsync" /></label>
+                    <label>ОБР <input type="number" min="0" max="999" @bind="_edu" @bind:after="QueueSaveAsync" /></label>
+                </div>
+                @if (CanEdit)
+                {
+                    <p class="section-note">ПЗ = (ВЫН+ТЕЛ)/10, ПМ = МОЩ/5, Уклонение = 1/2 ЛВК; БкУ, Компл и СКО пересчитываются автоматически.</p>
+                }
+            </div>
+
+            @* ── Навыки ── *@
+            <div class="asheet-section">
+                <h4>Навыки (@_skills.Count)</h4>
+                <div class="skill-list">
+                    @foreach (var skill in _skills)
+                    {
+                        <div class="skill-row">
+                            @if (CanEdit)
+                            {
+                                <input class="skill-name" @bind="skill.Name" maxlength="128" placeholder="Название" @bind:after="QueueSaveAsync" />
+                                <input class="skill-value" type="number" min="0" max="999" @bind="skill.Value" @bind:after="QueueSaveAsync" />
+                                <button class="row-remove" title="Удалить навык" @onclick='() => RemoveAndSave(_skills, skill)'>✕</button>
+                            }
+                            else
+                            {
+                                <span class="skill-name">@skill.Name</span>
+                                <span class="skill-value">@skill.Value%</span>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (CanEdit)
+                {
+                    <button class="btn btn-ghost btn-sm" @onclick="AddSkill">+ навык</button>
+                }
+            </div>
+
+            @* ── Оружие ── *@
+            <div class="asheet-section">
+                <h4>Оружие</h4>
+                @foreach (var weapon in _weapons)
+                {
+                    <div class="list-row">
+                        @if (CanEdit)
+                        {
+                            <input @bind="weapon.Name" maxlength="128" placeholder="Название" @bind:after="QueueSaveAsync" />
+                            <input @bind="weapon.Damage" maxlength="64" placeholder="Урон" @bind:after="QueueSaveAsync" />
+                            <button class="row-remove" title="Убрать" @onclick='() => RemoveAndSave(_weapons, weapon)'>✕</button>
+                        }
+                        else
+                        {
+                            <span>@weapon.Name — @weapon.Damage</span>
+                        }
+                    </div>
+                }
+                @if (CanEdit)
+                {
+                    <button class="btn btn-ghost btn-sm" @onclick="AddWeapon">+ оружие</button>
+                }
+            </div>
+
+            @* ── Снаряжение ── *@
+            <div class="asheet-section">
+                <h4>Снаряжение</h4>
+                @foreach (var item in _equipment)
+                {
+                    <div class="list-row list-row-text">
+                        @if (CanEdit)
+                        {
+                            <input @bind="item.Value" maxlength="256" @bind:after="QueueSaveAsync" />
+                            <button class="row-remove" title="Убрать" @onclick='() => RemoveAndSave(_equipment, item)'>✕</button>
+                        }
+                        else
+                        {
+                            <span>@item.Value</span>
+                        }
+                    </div>
+                }
+                @if (CanEdit)
+                {
+                    <button class="btn btn-ghost btn-sm" @onclick="() => AddRow(_equipment)">+ снаряжение</button>
+                }
+            </div>
+
+            @* ── Способности / заклинания / эффекты ── *@
+            @if (!IsCard || _abilities.Count > 0 || _spells.Count > 0 || _effects.Count > 0)
+            {
+                <div class="asheet-section">
+                    <h4>Способности и эффекты</h4>
+                    @foreach (var ability in _abilities)
+                    {
+                        <div class="list-row list-row-text">
+                            @if (CanEdit)
+                            {
+                                <input @bind="ability.Value" maxlength="512" @bind:after="QueueSaveAsync" />
+                                <button class="row-remove" title="Убрать" @onclick='() => RemoveAndSave(_abilities, ability)'>✕</button>
+                            }
+                            else
+                            {
+                                <span>@ability.Value</span>
+                            }
+                        </div>
+                    }
+                    @foreach (var spell in _spells)
+                    {
+                        <div class="list-row list-row-text">
+                            @if (CanEdit)
+                            {
+                                <input @bind="spell.Value" maxlength="256" @bind:after="QueueSaveAsync" />
+                                <button class="row-remove" title="Убрать" @onclick='() => RemoveAndSave(_spells, spell)'>✕</button>
+                            }
+                            else
+                            {
+                                <span class="spell-text">✦ @spell.Value</span>
+                            }
+                        </div>
+                    }
+                    @foreach (var effect in _effects)
+                    {
+                        <div class="list-row list-row-text">
+                            @if (CanEdit)
+                            {
+                                <input @bind="effect.Value" maxlength="512" @bind:after="QueueSaveAsync" />
+                                <button class="row-remove" title="Убрать" @onclick='() => RemoveAndSave(_effects, effect)'>✕</button>
+                            }
+                            else
+                            {
+                                <span class="effect-text">⚑ @effect.Value</span>
+                            }
+                        </div>
+                    }
+                    @if (CanEdit)
+                    {
+                        <div class="list-add-row">
+                            <button class="btn btn-ghost btn-sm" @onclick="() => AddRow(_abilities)">+ способность</button>
+                            <button class="btn btn-ghost btn-sm" @onclick="() => AddRow(_spells)">+ заклинание</button>
+                            <button class="btn btn-ghost btn-sm" @onclick="() => AddRow(_effects)">+ эффект</button>
+                        </div>
+                    }
+                </div>
+            }
+
+            @* ── Повествование ── *@
+            @if (IsCard)
+            {
+                <div class="asheet-section">
+                    <h4>Описание</h4>
+                    @if (CanEdit)
+                    {
+                        <textarea rows="3" maxlength="8192" @bind="_biography" @bind:after="QueueSaveAsync"
+                                  placeholder="Внешний вид, повадки, характер"></textarea>
+                    }
+                    else if (!string.IsNullOrEmpty(_biography))
+                    {
+                        <p class="narrative-text">@_biography</p>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="asheet-section">
+                    <h4>История сыщика</h4>
+                    <label class="narrative-field">
+                        <span>Биография</span>
+                        <textarea rows="3" maxlength="8192" @bind="_biography" @bind:after="QueueSaveAsync"></textarea>
+                    </label>
+                    <label class="narrative-field">
+                        <span>Внешность</span>
+                        <textarea rows="2" maxlength="4096" @bind="_appearance" @bind:after="QueueSaveAsync"></textarea>
+                    </label>
+                    <label class="narrative-field">
+                        <span>Идеология и убеждения</span>
+                        <textarea rows="2" maxlength="4096" @bind="_ideology" @bind:after="QueueSaveAsync"></textarea>
+                    </label>
+                    <label class="narrative-field">
+                        <span>Важные персоны</span>
+                        <textarea rows="2" maxlength="4096" @bind="_significantPeople" @bind:after="QueueSaveAsync"></textarea>
+                    </label>
+                    <label class="narrative-field">
+                        <span>Важные места</span>
+                        <textarea rows="2" maxlength="4096" @bind="_meaningfulLocations" @bind:after="QueueSaveAsync"></textarea>
+                    </label>
+                </div>
+            }
+
+            @* ── Заметки игрока ── *@
+            <div class="asheet-section">
+                <h4>Заметки игрока</h4>
+                @if (CanEdit)
+                {
+                    <textarea rows="2" maxlength="8192" @bind="_playerNotes" @bind:after="QueueSaveAsync"
+                              placeholder="Личные пометки персонажа"></textarea>
+                }
+                else if (!string.IsNullOrEmpty(_playerNotes))
+                {
+                    <p class="narrative-text">@_playerNotes</p>
+                }
+            </div>
+        }
+
+        @* ── Редактор состояний (chips, быстрое действие во время игры) ── *@
+        @if (CanEdit && HasFullData)
+        {
+            <div class="asheet-section">
+                <h4>Состояния</h4>
+                <div class="condition-edit">
+                    @foreach (var condition in _conditions)
+                    {
+                        <span class="chip chip-condition chip-editable">
+                            @condition.Value
+                            <button class="chip-remove" title="Убрать состояние" @onclick='() => RemoveAndSave(_conditions, condition)'>✕</button>
+                        </span>
+                    }
+                    <input class="condition-input" placeholder="ранен, без сознания…" @bind="_newCondition" maxlength="64"
+                           @onkeydown="OnConditionKey" />
+                </div>
+            </div>
+        }
+
+        @* ── Зона Хранителя: скрытые заметки, флаги доступа, привязка ── *@
+        @if (IsKeeper && HasFullData)
+        {
+            <div class="asheet-section keeper-zone">
+                <h4>Заметки Хранителя <span class="chip chip-guest">скрыто от игроков</span></h4>
+                <textarea rows="2" maxlength="8192" @bind="_keeperNotes" @bind:after="QueueSaveAsync"
+                          placeholder="Планы, тайные цели, реакции мира"></textarea>
+
+                <div class="keeper-flags">
+                    <label class="flag-row">
+                        <input type="checkbox" @bind="_visibleToPlayers" @bind:after="SaveFlagsAsync" />
+                        Открыть лист другим игрокам
+                    </label>
+                    <label class="flag-row">
+                        <input type="checkbox" @bind="_playerEditable" @bind:after="SaveFlagsAsync" />
+                        Игрок может править лист сам
+                    </label>
+                </div>
+
+                @if (_detail.Type == "Pc")
+                {
+                    <label class="bind-row">
+                        Привязать к участнику:
+                        <select @bind="_boundUserId" @bind:after="SaveBindAsync">
+                            <option value="">— не привязан —</option>
+                            @foreach (var member in Members ?? [])
+                            {
+                                <option value="@member.UserId">@member.DisplayName (@Display.Role(member.Role))</option>
+                            }
+                        </select>
+                    </label>
+                }
+            </div>
+        }
+
+        @if (_saving)
+        {
+            <p class="section-note saving-note">Сохраняем…</p>
+        }
+        @if (_saveError is not null)
+        {
+            <div class="form-error">@Display.Error(_saveError)</div>
+        }
+    }
+</div>
+
+@code {
+    /// <summary>Актор этого окна.</summary>
+    [Parameter] public Guid ActorId { get; set; }
+
+    /// <summary>Состав кампании (для привязки сыщика — Хранитель).</summary>
+    [Parameter] public IReadOnlyList<MemberDto>? Members { get; set; }
+
+    /// <summary>Роль вызывающего в кампании.</summary>
+    [Parameter] public string Role { get; set; } = "Player";
+
+    private bool _loading = true;
+    private string? _error;
+    private ActorDetailDto? _detail;
+    private long _portraitVersion;
+
+    // Локальные копии для правки (автосохранение по onchange/blur)
+    private string _name = "";
+    private int _str, _con, _siz, _dex, _app, _int, _pow, _edu;
+    private List<SkillRow> _skills = [];
+    private List<WeaponRow> _weapons = [];
+    private List<StringRow> _equipment = [];
+    private List<StringRow> _abilities = [];
+    private List<StringRow> _spells = [];
+    private List<StringRow> _effects = [];
+    private List<StringRow> _conditions = [];
+    private string _newCondition = "";
+    private string _biography = "";
+    private string _appearance = "";
+    private string _ideology = "";
+    private string _significantPeople = "";
+    private string _meaningfulLocations = "";
+    private string _playerNotes = "";
+    private string _keeperNotes = "";
+    private bool _visibleToPlayers;
+    private bool _playerEditable = true;
+    private string _boundUserId = "";
+
+    private bool _saving;
+    private string? _saveError;
+
+    private bool IsKeeper => Role == "Keeper";
+    private bool IsCard => _detail is not null && _detail.Type != "Pc";
+    private bool IsMonster => _detail?.Type == "Monster";
+    private bool CanEdit => _detail?.Permissions.CanEdit == true;
+
+    /// <summary>Полные данные пришли с сервера (лист, а не карточка vitals).</summary>
+    private bool HasFullData => _detail is not null && (_detail.Skills.Count > 0 || _detail.Permissions.CanEdit);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Realtime.ActorChanged += OnRealtimeActorChanged;
+        // Смена настроек (например, «листы между игроками») меняет и содержимое открытых окон.
+        Realtime.CampaignChanged += OnRealtimeCampaignChanged;
+        await LoadAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_detail is not null && _detail.Id != ActorId)
+        {
+            _loading = true;
+            await LoadAsync();
+        }
+    }
+
+    private void OnRealtimeActorChanged(ActorChangedDto dto)
+    {
+        if (dto.ActorId != ActorId) return;
+        _ = InvokeAsync(async () =>
+        {
+            // Толчок чужого изменения: перечитываем лист, чтобы vitals были свежими.
+            if (!_saving) await LoadAsync();
+        });
+    }
+
+    private void OnRealtimeCampaignChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (!_saving) await LoadAsync();
+        });
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            var detail = await Api.GetActorAsync(ActorId);
+            _detail = detail;
+            FillEditState(detail);
+            Ui.RenameActorWindow(detail.Id, detail.Name);
+            _portraitVersion = detail.UpdatedAt.UtcTicks;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+        StateHasChanged();
+    }
+
+    private Task ReloadAsync() => LoadAsync();
+
+    private void FillEditState(ActorDetailDto detail)
+    {
+        _name = detail.Name;
+        _str = detail.Stats.Str; _con = detail.Stats.Con; _siz = detail.Stats.Siz; _dex = detail.Stats.Dex;
+        _app = detail.Stats.App; _int = detail.Stats.Int; _pow = detail.Stats.Pow; _edu = detail.Stats.Edu;
+        _skills = detail.Skills.Select(s => new SkillRow { Name = s.Name, Value = s.Value }).ToList();
+        _weapons = detail.Gear.Weapons.Select(w => new WeaponRow { Name = w.Name, Damage = w.Damage }).ToList();
+        _equipment = detail.Gear.Equipment.Select(e => new StringRow { Value = e }).ToList();
+        _abilities = detail.Gear.Abilities.Select(e => new StringRow { Value = e }).ToList();
+        _spells = detail.Gear.Spells.Select(e => new StringRow { Value = e }).ToList();
+        _effects = detail.Gear.Effects.Select(e => new StringRow { Value = e }).ToList();
+        _conditions = detail.Gear.Conditions.Select(e => new StringRow { Value = e }).ToList();
+        _biography = detail.Narrative.Biography ?? "";
+        _appearance = detail.Narrative.Appearance ?? "";
+        _ideology = detail.Narrative.Ideology ?? "";
+        _significantPeople = detail.Narrative.SignificantPeople ?? "";
+        _meaningfulLocations = detail.Narrative.MeaningfulLocations ?? "";
+        _playerNotes = detail.PlayerNotes ?? "";
+        _keeperNotes = detail.KeeperNotes ?? "";
+        _visibleToPlayers = detail.VisibleToPlayers;
+        _playerEditable = detail.PlayerEditable;
+        _boundUserId = detail.PlayerUserId?.ToString() ?? "";
+    }
+
+    // ── Сохранение ──
+
+    private UpdateActorRequest BuildUpdateRequest() => new(
+        Name: _name,
+        Stats: BuildStats(),
+        Skills: _skills
+            .Where(s => !string.IsNullOrWhiteSpace(s.Name))
+            .Select(s => new SkillEntryDto(s.Name.Trim(), s.Value))
+            .ToList(),
+        Gear: new ActorGearDto(
+            _weapons.Where(w => !string.IsNullOrWhiteSpace(w.Name))
+                .Select(w => new WeaponEntryDto(w.Name.Trim(), (w.Damage ?? "").Trim(), null, null)).ToList(),
+            _equipment.Where(e => !string.IsNullOrWhiteSpace(e.Value)).Select(e => e.Value.Trim()).ToList(),
+            _abilities.Where(e => !string.IsNullOrWhiteSpace(e.Value)).Select(e => e.Value.Trim()).ToList(),
+            _spells.Where(e => !string.IsNullOrWhiteSpace(e.Value)).Select(e => e.Value.Trim()).ToList(),
+            _conditions.Where(e => !string.IsNullOrWhiteSpace(e.Value)).Select(e => e.Value.Trim()).ToList(),
+            _effects.Where(e => !string.IsNullOrWhiteSpace(e.Value)).Select(e => e.Value.Trim()).ToList()),
+        Narrative: new ActorNarrativeDto(
+            NullIfEmpty(_biography), NullIfEmpty(_appearance), NullIfEmpty(_ideology),
+            NullIfEmpty(_significantPeople), NullIfEmpty(_meaningfulLocations)),
+        PlayerNotes: _playerNotes,
+        KeeperNotes: IsKeeper ? _keeperNotes : null,
+        VisibleToPlayers: null,
+        PlayerEditable: null);
+
+    private ActorStatsDto BuildStats() => new(
+        _str, _con, _siz, _dex, _app, _int, _pow, _edu,
+        _detail!.Stats.Hp, _detail.Stats.Mp, _detail.Stats.San, _detail.Stats.Luck);
+
+    private async Task SaveCoreAsync()
+    {
+        if (_detail is null || !CanEdit) return;
+
+        _saving = true;
+        _saveError = null;
+        StateHasChanged();
+        try
+        {
+            await Api.UpdateActorAsync(_detail.Id, BuildUpdateRequest());
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _saveError = ex.Code;
+            _saving = false;
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            _saveError = ex.Message;
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Автосохранение правок (ТЗ п. 7): вызывается из onchange полей.</summary>
+    private Task QueueSaveAsync() => SaveCoreAsync();
+
+    private async Task SaveNameAsync()
+    {
+        if (_detail is null || _name.Trim() == _detail.Name) return;
+        await SaveCoreAsync();
+    }
+
+    private async Task SaveFlagsAsync()
+    {
+        if (_detail is null || !IsKeeper) return;
+        _saveError = null;
+        _saving = true;
+        try
+        {
+            await Api.UpdateActorAsync(_detail.Id, new UpdateActorRequest(
+                null, null, null, null, null, null, null, _visibleToPlayers, _playerEditable));
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _saveError = ex.Code;
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task SaveBindAsync()
+    {
+        if (_detail is null || !IsKeeper) return;
+        _saveError = null;
+        try
+        {
+            var playerId = Guid.TryParse(_boundUserId, out var id) ? id : (Guid?)null;
+            await Api.BindActorAsync(_detail.Id, new BindActorRequest(playerId));
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _saveError = ex.Code;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Быстрое изменение vitals одним действием (ТЗ п. 4.4).</summary>
+    private async Task StepVitalAsync(string vital, int delta)
+    {
+        if (_detail is null || !CanEdit) return;
+
+        var stats = BuildStats() with
+        {
+            Hp = vital == "hp" ? Math.Clamp(_detail.Stats.Hp + delta, 0, _detail.Derived.HpMax) : _detail.Stats.Hp,
+            Mp = vital == "mp" ? Math.Clamp(_detail.Stats.Mp + delta, 0, _detail.Derived.MpMax) : _detail.Stats.Mp,
+            San = vital == "san" ? Math.Clamp(_detail.Stats.San + delta, 0, 99) : _detail.Stats.San,
+            Luck = vital == "luck" ? Math.Clamp(_detail.Stats.Luck + delta, 0, 99) : _detail.Stats.Luck
+        };
+
+        _saveError = null;
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            await Api.UpdateActorAsync(_detail.Id, new UpdateActorRequest(
+                null, stats, null, null, null, null, null, null, null));
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _saveError = ex.Code;
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    // ── Портрет ──
+
+    private async Task OnPortraitSelected(InputFileChangeEventArgs e)
+    {
+        if (_detail is null) return;
+        var file = e.File;
+        if (file.Size > 2 * 1024 * 1024)
+        {
+            _saveError = "file_too_large";
+            StateHasChanged();
+            return;
+        }
+
+        _saveError = null;
+        try
+        {
+            await using var stream = file.OpenReadStream(2 * 1024 * 1024);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            buffer.Position = 0;
+            await Api.UploadPortraitAsync(_detail.Id, buffer, file.Name, file.ContentType);
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _saveError = ex.Code;
+            StateHasChanged();
+        }
+        catch (Exception)
+        {
+            _saveError = "invalid_file";
+            StateHasChanged();
+        }
+    }
+
+    // ── Строки списков ──
+
+    private void AddRow(List<StringRow> list) => list.Add(new StringRow { Value = "" });
+    private void AddSkill() => _skills.Add(new SkillRow { Name = "", Value = 25 });
+    private void AddWeapon() => _weapons.Add(new WeaponRow { Name = "", Damage = "1D6" });
+
+    private void RemoveAndSave<T>(List<T> list, T item)
+    {
+        list.Remove(item);
+        _ = SaveCoreAsync();
+    }
+
+    private void AddCondition()
+    {
+        if (string.IsNullOrWhiteSpace(_newCondition)) return;
+        _conditions.Add(new StringRow { Value = _newCondition.Trim() });
+        _newCondition = "";
+        _ = SaveCoreAsync();
+    }
+
+    private void OnConditionKey(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter") AddCondition();
+    }
+
+    private static string? NullIfEmpty(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Length == 0 ? null : trimmed;
+    }
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+
+    private static string FormatBuild(int build) => build > 0 ? $"+{build}" : build.ToString();
+
+    private sealed class SkillRow
+    {
+        public string Name { get; set; } = "";
+        public int Value { get; set; }
+    }
+
+    private sealed class WeaponRow
+    {
+        public string Name { get; set; } = "";
+        public string Damage { get; set; } = "";
+    }
+
+    private sealed class StringRow
+    {
+        public string Value { get; set; } = "";
+    }
+
+    public void Dispose()
+    {
+        Realtime.ActorChanged -= OnRealtimeActorChanged;
+        Realtime.CampaignChanged -= OnRealtimeCampaignChanged;
+    }
+}

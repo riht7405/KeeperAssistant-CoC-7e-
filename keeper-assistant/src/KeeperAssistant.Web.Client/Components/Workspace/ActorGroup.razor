@@ -1,0 +1,53 @@
+@* Группа акторов одного типа в левой панели: список строк с vitals и действиями Хранителя.
+   Клик открывает плавающее окно листа/карточки (ТЗ п. 1.5, 1.6). *@
+<div class="actor-list">
+    @if (Actors.Count == 0)
+    {
+        <p class="section-note">Пусто.</p>
+    }
+    else
+    {
+        @foreach (var actor in Actors)
+        {
+            <div class="actor-row @(actor.IsOwn ? "is-own" : "")">
+                <button class="actor-open" title="Открыть @(actor.Type == "Pc" ? "лист" : "карточку")"
+                        @onclick='() => OpenActor.InvokeAsync(actor)'>
+                    <span class="avatar">@Initials(actor.Name)</span>
+                    <span class="actor-name">@actor.Name</span>
+                    <span class="actor-vitals" title="ПЗ / РАС (у чудовищ РАС не отслеживается)">@(actor.Stats.Hp)/@(actor.Derived.HpMax) · @(actor.Type == "Monster" ? "РАС –" : $"РАС {actor.Stats.San}")</span>
+                    @if (actor.VisibleToPlayers)
+                    {
+                        <span class="eye" title="Лист открыт игрокам">◉</span>
+                    }
+                </button>
+                @if (IsKeeper)
+                {
+                    <span class="actor-actions">
+                        <button class="icon-btn" title="Клонировать актора" @onclick='() => CloneActor.InvokeAsync(actor)'>⎘</button>
+                        <button class="icon-btn danger" title="Удалить актора" @onclick='() => DeleteActor.InvokeAsync(actor)'>✕</button>
+                    </span>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+    [Parameter] public bool IsKeeper { get; set; }
+
+    [Parameter] public EventCallback<ActorSummaryDto> OpenActor { get; set; }
+    [Parameter] public EventCallback<ActorSummaryDto> CloneActor { get; set; }
+    [Parameter] public EventCallback<ActorSummaryDto> DeleteActor { get; set; }
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+}

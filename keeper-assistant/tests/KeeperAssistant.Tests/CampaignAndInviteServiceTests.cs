@@ -13,7 +13,7 @@ public class CampaignAndInviteServiceTests
     {
         var hasher = new PasswordHasher<User>();
         return (
-            new CampaignService(db.Factory, NullLogger<CampaignService>.Instance),
+            new CampaignService(db.Factory, hasher, NullLogger<CampaignService>.Instance),
             new InviteService(db.Factory, hasher, NullLogger<InviteService>.Instance));
     }
 
@@ -224,5 +224,76 @@ public class CampaignAndInviteServiceTests
 
         Assert.Equal("bad_password", (await invites.PrecheckAsync(invite.Token, "не то")).ErrorCode);
         Assert.True((await invites.PrecheckAsync(invite.Token, "стук-три-раза")).Succeeded);
+    }
+
+    // ── Пароль доступа из редактирования кампании (ТЗ п. 4.1) ──
+
+    [Fact]
+    public async Task Update_SetsAccessPassword_AndJoinRequiresIt()
+    {
+        using var db = new TestDb();
+        var (campaigns, invites) = CreateServices(db);
+        var (ownerId, campaign) = await CreateCampaignAsync(db, campaigns);
+
+        // Хранитель задаёт пароль в настройках кампании.
+        var (updated, error) = await campaigns.UpdateAsync(
+            campaign.Id, ownerId, null, null, null, null, "стук-три-раза");
+        Assert.Null(error);
+        Assert.NotNull(updated!.AccessPasswordHash);
+
+        // Ссылка уже созданная продолжает работать, но вход требует пароль.
+        var invite = (await invites.CreateAsync(campaign.Id, ownerId, CampaignRole.Player, null)).Invite!;
+
+        Assert.True((await invites.PrecheckAsync(invite.Token, null)).NeedsPassword);
+        Assert.Equal("bad_password", (await invites.PrecheckAsync(invite.Token, "не то")).ErrorCode);
+        Assert.True((await invites.PrecheckAsync(invite.Token, "стук-три-раза")).Succeeded);
+    }
+
+    [Fact]
+    public async Task Update_EmptyAccessPassword_RemovesIt()
+    {
+        using var db = new TestDb();
+        var (campaigns, invites) = CreateServices(db);
+        var (ownerId, campaign) = await CreateCampaignAsync(db, campaigns);
+
+        await campaigns.UpdateAsync(campaign.Id, ownerId, null, null, null, null, "пароль");
+        await campaigns.UpdateAsync(campaign.Id, ownerId, null, null, null, null, "");
+
+        var reloaded = await db.Context.Campaigns.AsNoTracking().SingleAsync(c => c.Id == campaign.Id);
+        Assert.Null(reloaded.AccessPasswordHash);
+
+        // Вход по ссылке снова без пароля.
+        var invite = (await invites.CreateAsync(campaign.Id, ownerId, CampaignRole.Player, null)).Invite!;
+        Assert.True((await invites.PrecheckAsync(invite.Token, null)).Succeeded);
+    }
+
+    [Fact]
+    public async Task Update_NullAccessPassword_KeepsExistingHash()
+    {
+        using var db = new TestDb();
+        var (campaigns, _) = CreateServices(db);
+        var (ownerId, campaign) = await CreateCampaignAsync(db, campaigns);
+
+        var (_, error) = await campaigns.UpdateAsync(campaign.Id, ownerId, "Новое название", null, null, null, "пароль");
+        Assert.Null(error);
+        var withPassword = await db.Context.Campaigns.AsNoTracking().SingleAsync(c => c.Id == campaign.Id);
+        var hash = withPassword.AccessPasswordHash;
+
+        // Обычное редактирование без пароля (AccessPassword = null) не трогает хеш.
+        await campaigns.UpdateAsync(campaign.Id, ownerId, "Ещё название", null, null, null, null);
+        var reloaded = await db.Context.Campaigns.AsNoTracking().SingleAsync(c => c.Id == campaign.Id);
+        Assert.Equal(hash, reloaded.AccessPasswordHash);
+    }
+
+    [Fact]
+    public async Task Update_WithTooLongPassword_IsRejected()
+    {
+        using var db = new TestDb();
+        var (campaigns, _) = CreateServices(db);
+        var (ownerId, campaign) = await CreateCampaignAsync(db, campaigns);
+
+        var (_, error) = await campaigns.UpdateAsync(
+            campaign.Id, ownerId, null, null, null, null, new string('п', 129));
+        Assert.Equal("invalid_password", error);
     }
 }

@@ -1,0 +1,43 @@
+@* Модальное окно подтверждения опасных действий (удаление актора и т.п.) —
+   часть единого фреймворка модалок рабочего пространства (ТЗ п. 1.3). *@
+<div class="modal-card modal-card-narrow">
+    <div class="modal-head">
+        <h2>@Title</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <p>@Text</p>
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Отмена</button>
+        <button class="btn btn-danger" disabled="@_busy" @onclick="ConfirmAsync">@ConfirmLabel</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "Подтвердите действие";
+    [Parameter] public string Text { get; set; } = "";
+    [Parameter] public string ConfirmLabel { get; set; } = "Удалить";
+
+    [Parameter] public EventCallback Confirmed { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private bool _busy;
+
+    private async Task ConfirmAsync()
+    {
+        _busy = true;
+        try
+        {
+            await Confirmed.InvokeAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}

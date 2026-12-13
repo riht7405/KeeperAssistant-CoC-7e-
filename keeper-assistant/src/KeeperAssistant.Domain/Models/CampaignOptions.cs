@@ -27,4 +27,30 @@ public sealed class CampaignOptions
 
     /// <summary>Тема оформления: dark | light (п. 8 ТЗ: тёмная по умолчанию).</summary>
     public string Theme { get; set; } = "dark";
+
+    /// <summary>
+    /// Проверка значений, пришедших от клиента (редактирование настроек — Фаза 1.2).
+    /// null — корректно; иначе машинный код ошибки.
+    /// </summary>
+    public string? Validate()
+    {
+        if (!AllowedMortalities.Contains(Mortality)) return "invalid_mortality";
+        if (!AllowedVisibility.Contains(Visibility)) return "invalid_visibility";
+        if (!AllowedThemes.Contains(Theme)) return "invalid_theme";
+        if (string.IsNullOrWhiteSpace(Edition) || Edition.Length > 16) return "invalid_edition";
+        return null;
+    }
+
+    /// <summary>Нормализация после валидации: тримминг строк.</summary>
+    public void Normalize()
+    {
+        Edition = Edition.Trim();
+        Mortality = Mortality.Trim();
+        Visibility = Visibility.Trim();
+        Theme = Theme.Trim();
+    }
+
+    public static readonly string[] AllowedMortalities = ["standard", "lethal", "cinematic"];
+    public static readonly string[] AllowedVisibility = ["private", "byLink"];
+    public static readonly string[] AllowedThemes = ["dark", "light"];
 }

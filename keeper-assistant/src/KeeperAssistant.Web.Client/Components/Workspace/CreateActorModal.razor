@@ -1,0 +1,192 @@
+@* Модальное окно создания актора (ТЗ п. 1.4, 4.4): тип, имя, базовый шаблон (п. 1.7),
+   привязка к игроку (п. 1.8), бросок характеристик 3d6×5 или ручной ввод. *@
+@inject ApiClient Api
+
+<div class="modal-card">
+    <div class="modal-head">
+        <h2>Новый актор</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <div class="type-picker">
+            <label class="type-option @(_type == "Pc" ? "picked" : "")" @onclick='() => _type = "Pc"'>
+                <input type="radio" checked="@( _type == "Pc")" tabindex="-1" />
+                <span class="type-title">Сыщик</span>
+                <span class="type-desc">персонаж игрока</span>
+            </label>
+            <label class="type-option @(_type == "Npc" ? "picked" : "")" @onclick='() => _type = "Npc"'>
+                <input type="radio" checked="@( _type == "Npc")" tabindex="-1" />
+                <span class="type-title">NPC</span>
+                <span class="type-desc">неигровой персонаж</span>
+            </label>
+            <label class="type-option @(_type == "Monster" ? "picked" : "")" @onclick='() => _type = "Monster"'>
+                <input type="radio" checked="@( _type == "Monster")" tabindex="-1" />
+                <span class="type-title">Монстр</span>
+                <span class="type-desc">существо угрозы</span>
+            </label>
+        </div>
+
+        <label>
+            Имя
+            <input @bind="_name" maxlength="128" placeholder="Арабелла Марш, куратор архива" />
+        </label>
+
+        <label>
+            Базовый шаблон
+            <select @bind="_templateId">
+                <option value="">— без шаблона —</option>
+                @foreach (var template in _templates.Where(t => t.Type == _type))
+                {
+                    <option value="@template.Id">@template.Title</option>
+                }
+            </select>
+        </label>
+        @if (_template is not null)
+        {
+            <p class="section-note">@_template.Blurb</p>
+        }
+
+        @if (_type == "Pc" && _players.Count > 0)
+        {
+            <label>
+                Привязать к игроку (можно позже)
+                <select @bind="_playerUserId">
+                    <option value="">— не привязан —</option>
+                    @foreach (var player in _players)
+                    {
+                        <option value="@player.UserId">@player.DisplayName</option>
+                    }
+                </select>
+            </label>
+        }
+
+        <div class="roll-block">
+            <div class="roll-block-head">
+                <h4>Характеристики</h4>
+                <button class="btn btn-ghost btn-sm" @onclick="RollCharacteristics" title="3d6×5 для каждой характеристики и Удачи">Бросить кубики (3d6×5)</button>
+            </div>
+            <div class="char-grid char-grid-modal">
+                <label>СИЛ <input type="number" min="0" max="999" @bind="_str" /></label>
+                <label>ВЫН <input type="number" min="0" max="999" @bind="_con" /></label>
+                <label>ТЕЛ <input type="number" min="0" max="999" @bind="_siz" /></label>
+                <label>ЛВК <input type="number" min="0" max="999" @bind="_dex" /></label>
+                <label>НАР <input type="number" min="0" max="999" @bind="_app" /></label>
+                <label>ИНТ <input type="number" min="0" max="999" @bind="_int" /></label>
+                <label>МОЩ <input type="number" min="0" max="999" @bind="_pow" /></label>
+                <label>ОБР <input type="number" min="0" max="999" @bind="_edu" /></label>
+                <label>Удача <input type="number" min="0" max="99" @bind="_luck" /></label>
+            </div>
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="form-error">@Display.Error(_error)</div>
+        }
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Отмена</button>
+        <button class="btn btn-primary" disabled="@_creating" @onclick="CreateAsync">
+            @(_creating ? "Создаём…" : "Создать актора")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<MemberDto> Members { get; set; } = [];
+
+    [Parameter] public EventCallback<ActorSummaryDto> Created { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private string _type = "Npc";
+    private string _name = "";
+    private string _templateId = "";
+    private string _playerUserId = "";
+
+    private int _str, _con, _siz, _dex, _app, _int, _pow, _edu, _luck;
+    private List<ActorTemplateDto> _templates = [];
+    private string? _error;
+    private bool _creating;
+
+    private ActorTemplateDto? _template =>
+        _templates.FirstOrDefault(t => t.Id == _templateId && t.Type == _type);
+
+    private IReadOnlyList<MemberDto> _players => Members.Where(m => m.Role == "Player").ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _templates = await Api.GetActorTemplatesAsync();
+        }
+        catch
+        {
+            // Шаблоны не загрузились — создание продолжится без них.
+        }
+        RollCharacteristics();
+    }
+
+    /// <summary>Мастер броска характеристик (ТЗ п. 4.4): 3d6×5 для каждой характеристики, Удача — 3d6×5.</summary>
+    private void RollCharacteristics()
+    {
+        _str = Roll3d6x5();
+        _con = Roll3d6x5();
+        _siz = Roll3d6x5();
+        _dex = Roll3d6x5();
+        _app = Roll3d6x5();
+        _int = Roll3d6x5();
+        _pow = Roll3d6x5();
+        _edu = Roll3d6x5();
+        _luck = Roll3d6x5();
+    }
+
+    private static int Roll3d6x5()
+    {
+        var total = 0;
+        for (var i = 0; i < 3; i++)
+        {
+            total += Random.Shared.Next(1, 7);
+        }
+        return total * 5;
+    }
+
+    private async Task CreateAsync()
+    {
+        _error = null;
+        _creating = true;
+        try
+        {
+            // Шаблон задаёт статблок; без шаблона уходят брошенные/введённые значения.
+            ActorStatsDto? stats = _templateId.Length == 0
+                ? new ActorStatsDto(_str, _con, _siz, _dex, _app, _int, _pow, _edu, 0, 0, 0, _luck)
+                : null;
+
+            var request = new CreateActorRequest(
+                _type,
+                _name,
+                _templateId,
+                Guid.TryParse(_playerUserId, out var playerId) ? playerId : null,
+                stats);
+
+            var actor = await Api.CreateActorAsync(CampaignId, request);
+            await Created.InvokeAsync(actor);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _creating = false;
+        }
+    }
+
+    [Parameter] public Guid CampaignId { get; set; }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}

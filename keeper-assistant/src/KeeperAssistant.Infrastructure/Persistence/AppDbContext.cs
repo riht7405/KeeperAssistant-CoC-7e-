@@ -8,7 +8,8 @@ namespace KeeperAssistant.Infrastructure.Persistence;
 /// (ContentDbContext), добавляется в Фазе 4; схемы не смешиваются (ТЗ п. 9).
 ///
 /// Фаза 0: пользователи, кампании, участники, приглашения.
-/// Фаза 1+: Actor (pc/npc/monster), Scene, CanvasObject, Handout, DiceRoll и т.д.
+/// Фаза 1: акторы (pc/npc/monster) с гибкими данными в JSON-колонках.
+/// Фаза 2+: Scene, CanvasObject, Handout, DiceRoll и т.д.
 /// </summary>
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
@@ -19,6 +20,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<CampaignMember> CampaignMembers => Set<CampaignMember>();
 
     public DbSet<CampaignInvite> CampaignInvites => Set<CampaignInvite>();
+
+    public DbSet<Actor> Actors => Set<Actor>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

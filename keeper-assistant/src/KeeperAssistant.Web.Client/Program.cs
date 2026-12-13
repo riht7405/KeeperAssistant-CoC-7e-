@@ -20,5 +20,9 @@ builder.Services.AddScoped(sp =>
 });
 builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<ConnectionStatusService>();
+// Фаза 1: фреймворк поверхностей рабочего пространства (окна/панели/модалки)
+// и канал реального времени кампании.
+builder.Services.AddScoped<WorkspaceUiState>();
+builder.Services.AddScoped<CampaignRealtimeService>();
 
 await builder.Build().RunAsync();

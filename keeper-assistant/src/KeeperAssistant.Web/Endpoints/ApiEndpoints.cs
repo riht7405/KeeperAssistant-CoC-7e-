@@ -1,7 +1,9 @@
 using KeeperAssistant.Contracts.Dtos;
 using KeeperAssistant.Domain.Entities;
 using KeeperAssistant.Domain.Enums;
+using KeeperAssistant.Domain.Models;
 using KeeperAssistant.Infrastructure.Persistence;
+using KeeperAssistant.Infrastructure.Realtime;
 using KeeperAssistant.Infrastructure.Services;
 using KeeperAssistant.Web.Services;
 using Microsoft.AspNetCore.Antiforgery;
@@ -27,6 +29,7 @@ public static class ApiEndpoints
         group.MapGet("/campaigns", GetCampaignsAsync);
         group.MapPost("/campaigns", CreateCampaignAsync);
         group.MapGet("/campaigns/{id:guid}", GetCampaignAsync);
+        group.MapPost("/campaigns/{id:guid}/update", UpdateCampaignAsync);
         group.MapPost("/campaigns/{id:guid}/archive", ArchiveAsync);
         group.MapPost("/campaigns/{id:guid}/restore", RestoreAsync);
         group.MapPost("/campaigns/{id:guid}/delete", DeleteAsync);
@@ -153,9 +156,55 @@ public static class ApiEndpoints
         var detail = new CampaignDetailDto(
             campaign.Id, campaign.Name, campaign.Description, campaign.Setting,
             role.ToString(), campaign.Status.ToString(), campaign.Options.Visibility,
-            campaign.CreatedAt, campaign.UpdatedAt, memberDtos, inviteDtos);
+            new CampaignOptionsDto(
+                campaign.Options.Edition,
+                campaign.Options.Mortality,
+                campaign.Options.LuckEnabled,
+                campaign.Options.AllowPlayerSelfRolls,
+                campaign.Options.ShareSheetsBetweenPlayers,
+                campaign.Options.Visibility,
+                campaign.Options.Theme),
+            campaign.CreatedAt, campaign.UpdatedAt, memberDtos, inviteDtos,
+            campaign.AccessPasswordHash is not null);
 
         return Results.Json(detail);
+    }
+
+    /// <summary>Редактирование кампании и настроек — только Хранитель-владелец (ТЗ п. 1.1, 4.1).
+    /// После сохранения участники получают campaignChanged и перечитывают данные без перезахода.</summary>
+    private static async Task<IResult> UpdateCampaignAsync(
+        HttpContext http, Guid id, ClaimsPrincipal user, CampaignService campaigns,
+        IRealtimeBroadcaster broadcaster, IAntiforgery antiforgery, CampaignEditRequest request)
+    {
+        var xsrfError = await ValidateAntiforgeryAsync(http, antiforgery);
+        if (xsrfError is not null) return Error(400, xsrfError);
+
+        var userId = GetUserId(user);
+        if (userId is null) return Error(401, "unauthorized");
+
+        CampaignOptions? options = null;
+        if (request.Options is { } dto)
+        {
+            options = new CampaignOptions
+            {
+                Edition = dto.Edition,
+                Mortality = dto.Mortality,
+                LuckEnabled = dto.LuckEnabled,
+                AllowPlayerSelfRolls = dto.AllowPlayerSelfRolls,
+                ShareSheetsBetweenPlayers = dto.ShareSheetsBetweenPlayers,
+                Visibility = dto.Visibility,
+                Theme = dto.Theme
+            };
+        }
+
+        var (campaign, errorCode) = await campaigns.UpdateAsync(
+            id, userId.Value, request.Name, request.Description, request.Setting, options,
+            request.AccessPassword);
+
+        if (campaign is null) return Error(400, errorCode!);
+
+        await broadcaster.CampaignChangedAsync(id);
+        return Results.Json(new { ok = true });
     }
 
     private static async Task<IResult> ArchiveAsync(

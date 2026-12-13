@@ -17,6 +17,67 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.Actor", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CampaignId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("KeeperNotes")
+                        .HasMaxLength(8192)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("PlayerEditable")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("PlayerId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlayerNotes")
+                        .HasMaxLength(8192)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PortraitPath")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceTemplate")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("VisibleToPlayers")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CampaignId");
+
+                    b.HasIndex("PlayerId");
+
+                    b.HasIndex("CampaignId", "Type");
+
+                    b.ToTable("actors", (string)null);
+                });
+
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.Campaign", b =>
                 {
                     b.Property<Guid>("Id")
@@ -176,6 +237,203 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
                     b.ToTable("users", (string)null);
                 });
 
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.Actor", b =>
+                {
+                    b.HasOne("KeeperAssistant.Domain.Entities.Campaign", "Campaign")
+                        .WithMany("Actors")
+                        .HasForeignKey("CampaignId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("KeeperAssistant.Domain.Entities.User", "Player")
+                        .WithMany()
+                        .HasForeignKey("PlayerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.OwnsOne("KeeperAssistant.Domain.Models.ActorGear", "Gear", b1 =>
+                        {
+                            b1.Property<Guid>("ActorId");
+
+                            b1.PrimitiveCollection<string>("Abilities")
+                                .IsRequired();
+
+                            b1.PrimitiveCollection<string>("Conditions")
+                                .IsRequired();
+
+                            b1.PrimitiveCollection<string>("Effects")
+                                .IsRequired();
+
+                            b1.PrimitiveCollection<string>("Equipment")
+                                .IsRequired();
+
+                            b1.PrimitiveCollection<string>("Spells")
+                                .IsRequired();
+
+                            b1.HasKey("ActorId");
+
+                            b1.ToTable("actors");
+
+                            b1
+                                .ToJson("Gear")
+                                .HasColumnType("TEXT");
+
+                            b1.WithOwner()
+                                .HasForeignKey("ActorId");
+
+                            b1.OwnsMany("KeeperAssistant.Domain.Models.ActorGear+WeaponEntry", "Weapons", b2 =>
+                                {
+                                    b2.Property<Guid>("ActorGearActorId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAddOrUpdate();
+
+                                    b2.Property<string>("Damage")
+                                        .IsRequired();
+
+                                    b2.Property<string>("Name")
+                                        .IsRequired();
+
+                                    b2.Property<string>("Notes");
+
+                                    b2.Property<string>("Range");
+
+                                    b2.HasKey("ActorGearActorId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("actors");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("ActorGearActorId");
+                                });
+
+                            b1.Navigation("Weapons");
+                        });
+
+                    b.OwnsOne("KeeperAssistant.Domain.Models.ActorNarrative", "Narrative", b1 =>
+                        {
+                            b1.Property<Guid>("ActorId");
+
+                            b1.Property<string>("Appearance")
+                                .HasMaxLength(4096);
+
+                            b1.Property<string>("Biography")
+                                .HasMaxLength(8192);
+
+                            b1.Property<string>("Ideology")
+                                .HasMaxLength(4096);
+
+                            b1.Property<string>("MeaningfulLocations")
+                                .HasMaxLength(4096);
+
+                            b1.Property<string>("SignificantPeople")
+                                .HasMaxLength(4096);
+
+                            b1.HasKey("ActorId");
+
+                            b1.ToTable("actors");
+
+                            b1
+                                .ToJson("Narrative")
+                                .HasColumnType("TEXT");
+
+                            b1.WithOwner()
+                                .HasForeignKey("ActorId");
+                        });
+
+                    b.OwnsOne("KeeperAssistant.Domain.Models.ActorSkills", "Skills", b1 =>
+                        {
+                            b1.Property<Guid>("ActorId");
+
+                            b1.HasKey("ActorId");
+
+                            b1.ToTable("actors");
+
+                            b1
+                                .ToJson("Skills")
+                                .HasColumnType("TEXT");
+
+                            b1.WithOwner()
+                                .HasForeignKey("ActorId");
+
+                            b1.OwnsMany("KeeperAssistant.Domain.Models.ActorSkills+SkillEntry", "Entries", b2 =>
+                                {
+                                    b2.Property<Guid>("ActorSkillsActorId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAddOrUpdate();
+
+                                    b2.Property<string>("Name")
+                                        .IsRequired();
+
+                                    b2.Property<int>("Value");
+
+                                    b2.HasKey("ActorSkillsActorId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("actors");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("ActorSkillsActorId");
+                                });
+
+                            b1.Navigation("Entries");
+                        });
+
+                    b.OwnsOne("KeeperAssistant.Domain.Models.ActorStats", "Stats", b1 =>
+                        {
+                            b1.Property<Guid>("ActorId");
+
+                            b1.Property<int>("App");
+
+                            b1.Property<int>("Con");
+
+                            b1.Property<int>("Dex");
+
+                            b1.Property<int>("Edu");
+
+                            b1.Property<int>("Hp");
+
+                            b1.Property<int>("Int");
+
+                            b1.Property<int>("Luck");
+
+                            b1.Property<int>("Mp");
+
+                            b1.Property<int>("Pow");
+
+                            b1.Property<int>("San");
+
+                            b1.Property<int>("Siz");
+
+                            b1.Property<int>("Str");
+
+                            b1.HasKey("ActorId");
+
+                            b1.ToTable("actors");
+
+                            b1
+                                .ToJson("Stats")
+                                .HasColumnType("TEXT");
+
+                            b1.WithOwner()
+                                .HasForeignKey("ActorId");
+                        });
+
+                    b.Navigation("Campaign");
+
+                    b.Navigation("Gear")
+                        .IsRequired();
+
+                    b.Navigation("Narrative")
+                        .IsRequired();
+
+                    b.Navigation("Player");
+
+                    b.Navigation("Skills")
+                        .IsRequired();
+
+                    b.Navigation("Stats")
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.Campaign", b =>
                 {
                     b.HasOne("KeeperAssistant.Domain.Entities.User", "Owner")
@@ -256,6 +514,8 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.Campaign", b =>
                 {
+                    b.Navigation("Actors");
+
                     b.Navigation("Invites");
 
                     b.Navigation("Members");

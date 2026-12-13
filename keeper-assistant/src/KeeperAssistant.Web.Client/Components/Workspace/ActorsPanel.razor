@@ -1,0 +1,74 @@
+@* Левая выдвижная панель рабочего пространства (ТЗ п. 4.2): состав кампании с
+   индикаторами онлайн-присутствия и быстрый доступ к листам сыщиков и карточкам
+   NPC/монстров (ТЗ п. 1.5, 1.6). Для Хранителя — блок ссылок-приглашений (п. 1.8)
+   страница передаёт через Footer: он рендерится внутри той же прокручиваемой
+   .panel-inner, иначе .drawer с overflow:hidden обрезает контент под панелями. *@
+<div class="panel-inner">
+    <div class="panel-card">
+        <h3>Состав (@Members.Count · @OnlineUserIds.Count онлайн)</h3>
+        <ul class="member-list">
+            @foreach (var member in Members)
+            {
+                <li>
+                    <span class="online-dot @(IsOnline(member.UserId) ? "on" : "")" title="@(IsOnline(member.UserId) ? "В сети" : "Не в сети")"></span>
+                    <span class="avatar">@Initials(member.DisplayName)</span>
+                    <span class="member-name">@member.DisplayName</span>
+                    <span class="chip chip-role-@member.Role.ToLowerInvariant()">@Display.Role(member.Role)</span>
+                </li>
+            }
+        </ul>
+    </div>
+
+    <div class="panel-card">
+        <h3>Сыщики (@Group("Pc").Count)</h3>
+        <ActorGroup Actors="@Group("Pc")" IsKeeper="@IsKeeper"
+                    OpenActor="OpenActor" CloneActor="CloneActor" DeleteActor="DeleteActor" />
+        @if (IsKeeper)
+        {
+            <button class="btn btn-ghost btn-sm panel-add-btn" @onclick='() => CreateActorRequested.InvokeAsync()'>+ новый актор</button>
+        }
+    </div>
+
+    <div class="panel-card">
+        <h3>NPC и монстры (@(Group("Npc").Count + Group("Monster").Count))</h3>
+        <ActorGroup Actors="@Group("Npc")" IsKeeper="@IsKeeper"
+                    OpenActor="OpenActor" CloneActor="CloneActor" DeleteActor="DeleteActor" />
+        <ActorGroup Actors="@Group("Monster")" IsKeeper="@IsKeeper"
+                    OpenActor="OpenActor" CloneActor="CloneActor" DeleteActor="DeleteActor" />
+    </div>
+
+    @Footer
+</div>
+
+@code {
+    /// <summary>Дополнительный контент в конце панели (блок приглашений Хранителя, ТЗ п. 1.8).</summary>
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    [Parameter] public IReadOnlyList<MemberDto> Members { get; set; } = [];
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+    [Parameter] public HashSet<Guid> OnlineUserIds { get; set; } = [];
+    [Parameter] public string Role { get; set; } = "Player";
+
+    [Parameter] public EventCallback<ActorSummaryDto> OpenActor { get; set; }
+    [Parameter] public EventCallback<ActorSummaryDto> CloneActor { get; set; }
+    [Parameter] public EventCallback<ActorSummaryDto> DeleteActor { get; set; }
+    [Parameter] public EventCallback CreateActorRequested { get; set; }
+
+    private bool IsKeeper => Role == "Keeper";
+
+    private bool IsOnline(Guid userId) => OnlineUserIds.Contains(userId);
+
+    private IReadOnlyList<ActorSummaryDto> Group(string type) =>
+        Actors.Where(a => a.Type == type).ToList();
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+}

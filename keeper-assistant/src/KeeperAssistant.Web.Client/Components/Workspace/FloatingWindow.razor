@@ -1,0 +1,89 @@
+@* Плавающее окно (ТЗ п. 1.3): перемещаемое, изменяемое по размеру, сворачиваемое,
+   закрываемое. Перетаскивание и resize исполняются в JS (app.js/floatingWin) без
+   ре-рендеров Blazor на каждый кадр: .NET получает итоговую геометрию по завершении.
+   Используется для листа сыщика и карточек NPC/монстров (ТЗ п. 1.5, 1.6). *@
+@implements IAsyncDisposable
+@inject IJSRuntime Js
+
+<div id="@_elementId" class="fwin @(Instance.Minimized ? "is-minimized" : "") @(IsTop ? "is-top" : "")"
+     style="left:@Left;top:@Top;width:@Width;height:@Height;z-index:@(Instance.Z + 100);"
+     @onclick="() => Focus.InvokeAsync(Instance.Id)">
+    <div class="fwin-header">
+        <span class="fwin-title" title="@Instance.Title">@Instance.Title</span>
+        <span class="fwin-tools">
+            <button class="fwin-btn" title="@(Instance.Minimized ? "Развернуть" : "Свернуть")"
+                    @onclick="() => Minimize.InvokeAsync(Instance.Id)"
+                    @onclick:stopPropagation="true">@(Instance.Minimized ? "▣" : "—")</button>
+            <button class="fwin-btn" title="Закрыть"
+                    @onclick="() => Close.InvokeAsync(Instance.Id)"
+                    @onclick:stopPropagation="true">✕</button>
+        </span>
+    </div>
+
+    @if (!Instance.Minimized)
+    {
+        <div class="fwin-body">
+            @ChildContent
+        </div>
+        <div class="fwin-resize" title="Изменить размер"></div>
+    }
+</div>
+
+@code {
+    [Parameter] public WindowInstance Instance { get; set; } = default!;
+    [Parameter] public bool IsTop { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    [Parameter] public EventCallback<string> Focus { get; set; }
+    [Parameter] public EventCallback<string> Minimize { get; set; }
+    [Parameter] public EventCallback<string> Close { get; set; }
+    [Parameter] public EventCallback<WindowGeometry> GeometryChanged { get; set; }
+
+    private DotNetObjectReference<FloatingWindow>? _self;
+    private string _elementId => $"fwin-{Instance.Id}";
+
+    private string Left => $"{Instance.Geometry.X:0}px";
+    private string Top => $"{Instance.Geometry.Y:0}px";
+    private string Width => $"{Instance.Geometry.W:0}px";
+    private string Height => $"{Instance.Geometry.H:0}px";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            await Js.InvokeVoidAsync("floatingWin.init", _elementId, _self);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Server-фаза пререндера: JSInterop недоступен, подключится WASM-контейнер.
+        }
+        catch (InvalidOperationException)
+        {
+            // Цепочка JS ещё не готова — окно останется фиксированным до перерендера WASM.
+        }
+    }
+
+    /// <summary>Итог геометрии после перетаскивания ("move") или resize ("resize").
+    /// Координаты — относительно рабочей области (offsetParent).</summary>
+    [JSInvokable]
+    public Task OnWindowGesture(string mode, double x, double y, double w, double h) =>
+        mode == "move"
+            ? GeometryChanged.InvokeAsync(new WindowGeometry(x, y, Instance.Geometry.W, Instance.Geometry.H))
+            : GeometryChanged.InvokeAsync(new WindowGeometry(Instance.Geometry.X, Instance.Geometry.Y, w, h));
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await Js.InvokeVoidAsync("floatingWin.dispose", _elementId);
+        }
+        catch
+        {
+            // страница/соединение уже закрыты
+        }
+        _self?.Dispose();
+    }
+}

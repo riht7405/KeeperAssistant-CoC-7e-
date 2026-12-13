@@ -1,7 +1,10 @@
 @page "/join/{Token}"
 @rendermode InteractiveServer
+@using Microsoft.AspNetCore.WebUtilities
 
 <PageTitle>Приглашение в кампанию — Ассистент Хранителя</PageTitle>
+
+<div class="page-container">
 
 <div class="auth-card card">
     @if (Precheck is null)
@@ -45,6 +48,11 @@
                 </label>
             }
 
+            @if (PostErrorText is not null)
+            {
+                <div class="form-error" role="alert">@PostErrorText</div>
+            }
+
             <button type="submit" class="btn btn-primary btn-block">Присоединиться</button>
         </form>
     }
@@ -55,13 +63,26 @@
     [Parameter] public string Token { get; set; } = "";
 
     [Inject] private InviteService Invites { get; set; } = default!;
+    [Inject] private NavigationManager Navigation { get; set; } = default!;
 
     private InvitePrecheck? Precheck { get; set; }
+
+    /// <summary>Код ошибки после неудачного POST /account/join (?error=… в адресе).</summary>
+    private string? _postError;
 
     protected override async Task OnInitializedAsync()
     {
         // Пароль доступа запрашивается формой; здесь — только проверка ссылки.
         Precheck = await Invites.PrecheckAsync(Token, null);
+
+        if (Precheck.Succeeded)
+        {
+            var query = QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
+            if (query.TryGetValue("error", out var value) && !string.IsNullOrWhiteSpace(value))
+            {
+                _postError = value.ToString();
+            }
+        }
     }
 
     private string RoleText => Precheck?.Role switch
@@ -71,14 +92,19 @@
         _ => "—"
     };
 
-    private string? ErrorText => Precheck?.ErrorCode switch
+    private string? ErrorText => Precheck?.ErrorCode is null ? null : ErrorTextFor(Precheck.ErrorCode);
+
+    private string? PostErrorText => _postError is null ? null : ErrorTextFor(_postError);
+
+    private static string ErrorTextFor(string code) => code switch
     {
-        "invite_not_found" => "Приглашение не найдено. Проверьте ссылку — она могла быть перевведена с ошибкой.",
+        "invite_not_found" => "Приглашение не найдено. Проверьте ссылку — она могла быть введена с ошибкой.",
         "invite_revoked" => "Ссылка отозвана Хранителем.",
         "invite_expired" => "Срок действия ссылки истёк.",
         "campaign_inactive" => "Кампания заархивирована и недоступна.",
         "bad_password" => "Неверный пароль доступа к кампании.",
         "invalid_name" => "Укажите отображаемое имя — от 2 до 64 символов.",
-        _ => Precheck?.ErrorCode is null ? null : "Произошла ошибка. Попробуйте ещё раз."
+        _ => "Произошла ошибка. Попробуйте ещё раз."
     };
 }
+</div>

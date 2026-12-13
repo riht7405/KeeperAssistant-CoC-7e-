@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\src\KeeperAssistant.Domain\KeeperAssistant.Domain.csproj" />
     <ProjectReference Include="..\..\src\KeeperAssistant.Infrastructure\KeeperAssistant.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\KeeperAssistant.Contracts\KeeperAssistant.Contracts.csproj" />
+    <!-- Фаза 1: проверка сериализации раскладки рабочего пространства (Web.Client). -->
+    <ProjectReference Include="..\..\src\KeeperAssistant.Web.Client\KeeperAssistant.Web.Client.csproj" />
   </ItemGroup>
 
   <ItemGroup>

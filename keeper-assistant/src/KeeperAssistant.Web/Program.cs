@@ -1,6 +1,8 @@
 using System.Threading.RateLimiting;
 using KeeperAssistant.Domain.Entities;
+using KeeperAssistant.Infrastructure.Files;
 using KeeperAssistant.Infrastructure.Persistence;
+using KeeperAssistant.Infrastructure.Realtime;
 using KeeperAssistant.Infrastructure.Services;
 using KeeperAssistant.Web.Client.Services;
 using KeeperAssistant.Web.Components;
@@ -79,11 +81,16 @@ builder.Services.AddAntiforgery(options =>
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
     options.UseSqlite($"Data Source={databasePath}"));
 
-// ── Прикладные сервисы (Фаза 0: аутентификация, кампании, приглашения) ──
+// ── Прикладные сервисы (Фаза 0: аутентификация, кампании; Фаза 1: акторы, портреты) ──
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<CampaignService>();
 builder.Services.AddScoped<InviteService>();
+builder.Services.AddScoped<ActorService>();
+// Локальное хранилище портретов (ТЗ п. 9 «Файлы»): data/uploads/actors в каталоге данных.
+builder.Services.AddSingleton<IActorFileStore>(new ActorFileStore(KeeperPaths.ResolveDataDirectory(builder.Configuration)));
+// Реальное время: слой данных уведомляет через интерфейс, хаб рассылает группе кампании.
+builder.Services.AddSingleton<IRealtimeBroadcaster, SignalrRealtimeBroadcaster>();
 
 // ── Клиентский API: используется WASM-клиентом и серверной стороной Auto-страниц.
 // Серверная реализация пересылает cookies исходного запроса при self-call во время пререндера.
@@ -91,6 +98,10 @@ builder.Services.AddScoped(sp =>
     new HttpClient { BaseAddress = new Uri(sp.GetRequiredService<NavigationManager>().BaseUri) });
 builder.Services.AddScoped<ApiClient, ServerSideApiClient>();
 builder.Services.AddScoped<ConnectionStatusService>();
+// Фаза 1: фреймворк поверхностей рабочего пространства и канал реального времени
+// (в Server-фазе канал не открывается — CampaignRealtimeService сам проверяет браузер).
+builder.Services.AddScoped<WorkspaceUiState>();
+builder.Services.AddScoped<CampaignRealtimeService>();
 
 // ── SignalR: фундамент реального времени (синхронизация холста, броски, чат — последующие фазы).
 // Хаб статуса уже сейчас демонстрирует устойчивость к обрывам: авто-reconnect с нарастающей задержкой.
@@ -138,7 +149,9 @@ app.UseXsrfCookie();
 app.MapStaticAssets();
 app.MapAccountEndpoints();
 app.MapApiEndpoints();
+app.MapActorEndpoints();
 app.MapHub<StatusHub>("/hubs/status");
+app.MapHub<CampaignHub>("/hubs/campaign");
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddInteractiveWebAssemblyRenderMode()

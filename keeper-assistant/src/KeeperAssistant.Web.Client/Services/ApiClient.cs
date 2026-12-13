@@ -92,6 +92,55 @@ public class ApiClient
     public async Task RevokeInviteAsync(Guid id, Guid inviteId) =>
         await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{id}/invites/{inviteId}/revoke", null));
 
+    // ── Редактирование кампании (Фаза 1.1) ──
+
+    public async Task UpdateCampaignAsync(Guid id, CampaignEditRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{id}/update", request));
+
+    // ── Акторы (Фаза 1.4–1.8) ──
+
+    public async Task<List<ActorTemplateDto>> GetActorTemplatesAsync() =>
+        await ReadAsync<List<ActorTemplateDto>>(await _http.GetAsync("/api/actor-templates"));
+
+    public async Task<List<ActorSummaryDto>> GetActorsAsync(Guid campaignId) =>
+        await ReadAsync<List<ActorSummaryDto>>(await _http.GetAsync($"/api/campaigns/{campaignId}/actors"));
+
+    public async Task<ActorSummaryDto> CreateActorAsync(Guid campaignId, CreateActorRequest request) =>
+        await ReadAsync<ActorSummaryDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/actors", request));
+
+    public async Task<ActorDetailDto> GetActorAsync(Guid actorId) =>
+        await ReadAsync<ActorDetailDto>(await _http.GetAsync($"/api/actors/{actorId}"));
+
+    public async Task UpdateActorAsync(Guid actorId, UpdateActorRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/actors/{actorId}/update", request));
+
+    public async Task<ActorSummaryDto> CloneActorAsync(Guid actorId) =>
+        await ReadAsync<ActorSummaryDto>(await WriteAsync(HttpMethod.Post, $"/api/actors/{actorId}/clone", null));
+
+    public async Task DeleteActorAsync(Guid actorId) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/actors/{actorId}/delete", null));
+
+    public async Task BindActorAsync(Guid actorId, BindActorRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/actors/{actorId}/bind", request));
+
+    /// <summary>Портрет актора: multipart-форма с антифоргери-заголовком (ТЗ п. 1.5).</summary>
+    public async Task UploadPortraitAsync(Guid actorId, Stream content, string fileName, string contentType)
+    {
+        await AttachXsrfAsync();
+        using var form = new MultipartFormDataContent();
+        var streamContent = new StreamContent(content);
+        streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(streamContent, "file", fileName);
+
+        using var response = await _http.PostAsync($"/api/actors/{actorId}/portrait", form);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await ToExceptionAsync(response);
+        }
+    }
+
+    public string PortraitUrl(Guid actorId) => $"/api/actors/{actorId}/portrait";
+
     // ── Транспорт ──
 
     private async Task<HttpResponseMessage> WriteAsync(HttpMethod method, string url, object? body)

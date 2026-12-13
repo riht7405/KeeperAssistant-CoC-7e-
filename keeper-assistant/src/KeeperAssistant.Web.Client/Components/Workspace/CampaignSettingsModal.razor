@@ -1,0 +1,173 @@
+@* Модальное окно настроек кампании (ТЗ п. 1.1, 4.1): название, описание, сеттинг,
+   уровень смертности, удача, самостоятельные броски игроков, видимость листов
+   между игроками, режим видимости. Доступно только Хранителю (кнопка скрыта
+   у остальных, сервер дополнительно проверяет права). *@
+@inject ApiClient Api
+
+<div class="modal-card">
+    <div class="modal-head">
+        <h2>Настройки кампании</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <label>
+            Название
+            <input @bind="_name" maxlength="128" />
+        </label>
+
+        <label>
+            Описание
+            <textarea rows="3" maxlength="2048" @bind="_description"></textarea>
+        </label>
+
+        <div class="inline-fields">
+            <label>
+                Сеттинг
+                <select @bind="_setting">
+                    <option value="1920-е">1920-е (классическая эпоха)</option>
+                    <option value="современность">Современность</option>
+                    <option value="другое">Другое</option>
+                </select>
+            </label>
+            <label>
+                Уровень смертности
+                <select @bind="_mortality">
+                    <option value="standard">Стандартный</option>
+                    <option value="lethal">Смертельный</option>
+                    <option value="cinematic">Кинематографичный</option>
+                </select>
+            </label>
+        </div>
+
+        <div class="options-group">
+            <label class="flag-row">
+                <input type="checkbox" @bind="_luckEnabled" />
+                Учитывать параметр Удача
+            </label>
+            <label class="flag-row">
+                <input type="checkbox" @bind="_selfRolls" />
+                Игроки могут бросать сами (Фаза 2)
+            </label>
+            <label class="flag-row">
+                <input type="checkbox" @bind="_shareSheets" />
+                Листы сыщиков видны другим игрокам (если Хранитель открыл лист)
+            </label>
+            <label class="flag-row">
+                <input type="checkbox" @bind="_byLink" />
+                Видна по ссылке-приглашению (иначе — только участникам)
+            </label>
+        </div>
+
+        @* Пароль доступа (ТЗ п. 4.1): запрашивается у игроков при входе по ссылке-приглашению. *@
+        <div class="options-group">
+            <label>
+                Пароль доступа при входе по ссылке
+                <input type="password" @bind="_accessPassword" maxlength="128"
+                       disabled="@_clearPassword"
+                       placeholder="@(_hasPassword ? "Установлен — введите новый, чтобы заменить" : "Не установлен — оставьте пустым")" />
+            </label>
+            @if (_hasPassword)
+            {
+                <label class="flag-row">
+                    <input type="checkbox" @bind="_clearPassword" />
+                    Убрать пароль (вход по ссылке без проверки)
+                </label>
+            }
+            <p class="section-note">Пустое поле — пароль остаётся как был. Новые ссылки-приглашения создавать не нужно.</p>
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="form-error">@Display.Error(_error)</div>
+        }
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Отмена</button>
+        <button class="btn btn-primary" disabled="@_saving" @onclick="SaveAsync">
+            @(_saving ? "Сохраняем…" : "Сохранить")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public CampaignDetailDto Campaign { get; set; } = default!;
+
+    /// <summary>Сигнал «настройки сохранены» — страница перезагружает данные кампании.</summary>
+    [Parameter] public EventCallback<CampaignDetailDto> Saved { get; set; }
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private string _name = "";
+    private string _description = "";
+    private string _setting = "1920-е";
+    private string _mortality = "standard";
+    private bool _luckEnabled = true;
+    private bool _selfRolls = true;
+    private bool _shareSheets;
+    private bool _byLink;
+    private bool _hasPassword;
+    private string _accessPassword = "";
+    private bool _clearPassword;
+
+    private string? _error;
+    private bool _saving;
+
+    protected override void OnInitialized()
+    {
+        _name = Campaign.Name;
+        _description = Campaign.Description ?? "";
+        _setting = Campaign.Setting;
+        _mortality = Campaign.Options.Mortality;
+        _luckEnabled = Campaign.Options.LuckEnabled;
+        _selfRolls = Campaign.Options.AllowPlayerSelfRolls;
+        _shareSheets = Campaign.Options.ShareSheetsBetweenPlayers;
+        _byLink = Campaign.Visibility == "byLink";
+        _hasPassword = Campaign.HasAccessPassword;
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        _saving = true;
+        try
+        {
+            // null — пароль не менять; пустая строка — снять; иначе — установить новый.
+            string? accessPassword = _clearPassword
+                ? ""
+                : string.IsNullOrWhiteSpace(_accessPassword) ? null : _accessPassword.Trim();
+
+            await Api.UpdateCampaignAsync(Campaign.Id, new CampaignEditRequest(
+                _name,
+                _description,
+                _setting,
+                new CampaignOptionsDto(
+                    Campaign.Options.Edition,
+                    _mortality,
+                    _luckEnabled,
+                    _selfRolls,
+                    _shareSheets,
+                    _byLink ? "byLink" : "private",
+                    Campaign.Options.Theme),
+                accessPassword));
+
+            // Перезагрузка данных кампании на странице — и закрытие окна.
+            await Saved.InvokeAsync(Campaign);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}
