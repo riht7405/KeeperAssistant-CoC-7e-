@@ -1,0 +1,191 @@
+@* Встречный бросок (ТЗ п. 4.5, глава 5): две стороны — актор + проверяемый навык или
+   характеристика. Сервер сравнивает уровни успеха (критический лучше чрезвычайного…),
+   при равенстве — большее значение навыка; полная ничья — переброс на усмотрение Хранителя. *@
+@inject ApiClient Api
+
+<div class="modal-card">
+    <div class="modal-head">
+        <h2>Встречный бросок</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <div class="opposed-side">
+            <h4>Сторона 1</h4>
+            <label>
+                Актор
+                <select @bind="_actorIdA" @bind:after='() => LoadTargetsAsync(true)'>
+                    <option value="">— выберите —</option>
+                    @foreach (var actor in Actors)
+                    {
+                        <option value="@actor.Id">@actor.Name</option>
+                    }
+                </select>
+            </label>
+            <label>
+                Проверка
+                <select @bind="_targetKeyA">
+                    @if (_targetsA.Count == 0)
+                    {
+                        <option value="">сначала выберите актора</option>
+                    }
+                    @foreach (var (key, name, value) in _targetsA)
+                    {
+                        <option value="@key">@name — @value%</option>
+                    }
+                </select>
+            </label>
+            <div class="inline-fields">
+                <label>Бонус-кубы <input type="number" min="0" max="10" @bind="_bonusA" /></label>
+                <label>Штраф-кубы <input type="number" min="0" max="10" @bind="_penaltyA" /></label>
+            </div>
+        </div>
+
+        <div class="opposed-side">
+            <h4>Сторона 2</h4>
+            <label>
+                Актор
+                <select @bind="_actorIdB" @bind:after='() => LoadTargetsAsync(false)'>
+                    <option value="">— выберите —</option>
+                    @foreach (var actor in Actors)
+                    {
+                        <option value="@actor.Id">@actor.Name</option>
+                    }
+                </select>
+            </label>
+            <label>
+                Проверка
+                <select @bind="_targetKeyB">
+                    @if (_targetsB.Count == 0)
+                    {
+                        <option value="">сначала выберите актора</option>
+                    }
+                    @foreach (var (key, name, value) in _targetsB)
+                    {
+                        <option value="@key">@name — @value%</option>
+                    }
+                </select>
+            </label>
+            <div class="inline-fields">
+                <label>Бонус-кубы <input type="number" min="0" max="10" @bind="_bonusB" /></label>
+                <label>Штраф-кубы <input type="number" min="0" max="10" @bind="_penaltyB" /></label>
+            </div>
+        </div>
+
+        <label>
+            Причина
+            <input @bind="_reason" maxlength="512" placeholder="борьба за ружьё на дне лодки" />
+        </label>
+
+        @if (_result is not null)
+        {
+            <div class="roll-result-note">
+                @(_result.Draw ? "Ничья — перебросьте или объявьте ничью." : $"Победила сторона {_result.WinnerSide}")
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="form-error">@Display.Error(_error)</div>
+        }
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Закрыть</button>
+        <button class="btn btn-primary" disabled="@(_rolling || _targetKeyA.Length == 0 || _targetKeyB.Length == 0)" @onclick="RollAsync">
+            @(_rolling ? "Бросаем…" : "Бросить встречный")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    [Parameter] public EventCallback Completed { get; set; }
+
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private Guid? _actorIdA;
+    private Guid? _actorIdB;
+    private string _targetKeyA = "";
+    private string _targetKeyB = "";
+    private int _bonusA;
+    private int _penaltyA;
+    private int _bonusB;
+    private int _penaltyB;
+    private string _reason = "";
+    private OpposedOutcomeDto? _result;
+    private string? _error;
+    private bool _rolling;
+
+    private List<(string Key, string Name, int Value)> _targetsA = [];
+    private List<(string Key, string Name, int Value)> _targetsB = [];
+
+    private async Task LoadTargetsAsync(bool firstSide)
+    {
+        var actorId = firstSide ? _actorIdA : _actorIdB;
+        var targets = firstSide ? _targetsA : _targetsB;
+        targets.Clear();
+        if (firstSide) _targetKeyA = ""; else _targetKeyB = "";
+        if (actorId is not { } id) return;
+
+        try
+        {
+            var detail = await Api.GetActorAsync(id);
+            targets.Add(("derived:Dodge", "Уклонение", detail.Derived.Dodge));
+            foreach (var skill in detail.Skills)
+            {
+                targets.Add(($"skill:{skill.Name}", skill.Name, skill.Value));
+            }
+            foreach (var (key, label) in new[]
+                     {
+                         ("Str", "СИЛ"), ("Con", "ВЫН"), ("Siz", "ТЕЛ"), ("Dex", "ЛВК"),
+                         ("App", "НАР"), ("Int", "ИНТ"), ("Pow", "МОЩ"), ("Edu", "ОБР")
+                     })
+            {
+                var value = key switch
+                {
+                    "Str" => detail.Stats.Str,
+                    "Con" => detail.Stats.Con,
+                    "Siz" => detail.Stats.Siz,
+                    "Dex" => detail.Stats.Dex,
+                    "App" => detail.Stats.App,
+                    "Int" => detail.Stats.Int,
+                    "Pow" => detail.Stats.Pow,
+                    _ => detail.Stats.Edu
+                };
+                targets.Add(($"char:{key}", label, value));
+            }
+        }
+        catch
+        {
+            _error = "invalid_target";
+        }
+    }
+
+    private async Task RollAsync()
+    {
+        _error = null;
+        _rolling = true;
+        try
+        {
+            _result = await Api.RollOpposedAsync(CampaignId, new OpposedRollRequest(
+                _actorIdA!.Value, _targetKeyA, _bonusA, _penaltyA,
+                _actorIdB!.Value, _targetKeyB, _bonusB, _penaltyB,
+                string.IsNullOrWhiteSpace(_reason) ? null : _reason));
+            await Completed.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        finally
+        {
+            _rolling = false;
+        }
+    }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}

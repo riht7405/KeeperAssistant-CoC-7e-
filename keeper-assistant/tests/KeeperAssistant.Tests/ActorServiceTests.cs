@@ -425,6 +425,10 @@ public class ActorServiceTests : IDisposable
         }
 
         public Task CampaignChangedAsync(Guid campaignId, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task RollsChangedAsync(Guid campaignId, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SuggestionsChangedAsync(Guid campaignId, CancellationToken ct = default) => Task.CompletedTask;
     }
 
     private sealed class InMemoryActorFileStore : IActorFileStore

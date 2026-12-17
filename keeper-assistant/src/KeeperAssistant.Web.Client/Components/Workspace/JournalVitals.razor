@@ -1,0 +1,73 @@
+@* Запись журнала об изменении vitals (потеря РАС, урон, удача) — ТЗ п. 2.8, 4.7.
+   Кнопка «Откатить» у Хранителя возвращает значения к снимку «до» (п. 4.7: «Откат
+   недавних изменений состояния (ошибся с SAN — вернул)»). *@
+<div class="journal-line journal-vitals">
+    <span class="journal-time">@Vitals.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+    <span class="journal-main">
+        <span class="journal-text">
+            <strong>@Vitals.ActorName</strong>
+            @(Vitals.Cause switch
+            {
+                "san" => "— проверка рассудка",
+                "damage" => "— получил урон",
+                "luck" => "— потратил удачу",
+                "restored" => "— состояние восстановлено",
+                _ => "— изменение состояния"
+            })
+            @if (Vitals.SanLoss is { } sanLoss)
+            {
+                <span class="chip chip-tiny chip-danger">−@sanLoss РАС</span>
+            }
+            @if (Vitals.DamageApplied is { } damage)
+            {
+                <span class="chip chip-tiny chip-danger">−@damage ПЗ@(Vitals.Armor > 0 ? $" (броня {Vitals.Armor})" : "")</span>
+            }
+            @if (Vitals.MajorWound)
+            {
+                <span class="chip chip-tiny chip-warn">серьёзная рана</span>
+            }
+            @if (Vitals.InstantDeath)
+            {
+                <span class="chip chip-tiny chip-danger">мгновенная смерть</span>
+            }
+            @if (Vitals.TemporaryInsanityHours is { } hours)
+            {
+                <span class="chip chip-tiny chip-warn">безумие @hours ч</span>
+            }
+        </span>
+
+        @if (Vitals.Cause != "restored")
+        {
+            <span class="journal-sub">
+                @FormatVitals(Vitals.Before) → @FormatVitals(Vitals.After)
+            </span>
+        }
+
+        @if (Vitals.Undone)
+        {
+            <span class="journal-sub journal-undone">отменено Хранителем</span>
+        }
+        else if (Vitals.CanUndo)
+        {
+            <button class="btn btn-ghost btn-sm journal-undo" @onclick="UndoAsync"
+                    title="Вернуть значения к состоянию до этого события (ТЗ п. 2.8)">Откатить</button>
+        }
+    </span>
+</div>
+
+@code {
+    [Parameter] public VitalsEventDto Vitals { get; set; } = null!;
+
+    [Parameter] public EventCallback UndoRequested { get; set; }
+
+    private async Task UndoAsync() => await UndoRequested.InvokeAsync();
+
+    private static string FormatVitals(VitalsSnapshotDto v)
+    {
+        var parts = new List<string> { $"ПЗ {v.Hp}", $"ПМ {v.Mp}" };
+        if (v.San > 0) parts.Add($"РАС {v.San}");
+        if (v.Luck > 0) parts.Add($"Удача {v.Luck}");
+        if (v.Conditions.Count > 0) parts.Add(string.Join(", ", v.Conditions));
+        return string.Join(" · ", parts);
+    }
+}

@@ -3,11 +3,15 @@
    биография, убеждения, заметки), у NPC/монстра — компактная карточка (vitals, оружие,
    способности, описание). Очистка по ролям выполнена на сервере: чужой лист без полного
    доступа приходит карточкой vitals без повествования и навыков.
-   Правки автосохраняются (ТЗ п. 7), vitals меняются кнопками −/+ одним действием (п. 4.4). *@
+   Правки автосохраняются (ТЗ п. 7), vitals меняются кнопками −/+ одним действием (п. 4.4).
+   Фаза 2: кнопки «Бросить» рядом с навыками и характеристиками — Хранитель бросает
+   за любого, игрок — за своего сыщика (самостоятельные броски, ТЗ п. 4.6). *@
 @implements IDisposable
 @inject ApiClient Api
 @inject CampaignRealtimeService Realtime
 @inject WorkspaceUiState Ui
+@inject OfflineRollQueue Offline
+@inject IJSRuntime Js
 
 <div class="asheet @(IsCard ? "asheet-card" : "")">
     @if (_loading)
@@ -126,6 +130,10 @@
             <div class="vital">
                 <span class="vital-label">Уклонение</span>
                 <span class="vital-value">@_detail.Derived.Dodge</span>
+                @if (CanRoll)
+                {
+                    <button class="roll-mini" title="Проверка Уклонения (встречные проверки боя)" @onclick='() => RollTargetAsync("derived:Dodge")'>@RollGlyph</button>
+                }
             </div>
             <div class="vital">
                 <span class="vital-label">БкУ</span>
@@ -166,6 +174,16 @@
                     <label>МОЩ <input type="number" min="0" max="999" @bind="_pow" @bind:after="QueueSaveAsync" /></label>
                     <label>ОБР <input type="number" min="0" max="999" @bind="_edu" @bind:after="QueueSaveAsync" /></label>
                 </div>
+                @if (CanRoll)
+                {
+                    <div class="roll-strip">
+                        <span class="roll-strip-label">Проверить:</span>
+                        @foreach (var (key, label, value) in CharacteristicsToRoll())
+                        {
+                            <button class="roll-chip" title="@label — обычная сложность" @onclick='() => RollTargetAsync(key)'>@label</button>
+                        }
+                    </div>
+                }
                 @if (CanEdit)
                 {
                     <p class="section-note">ПЗ = (ВЫН+ТЕЛ)/10, ПМ = МОЩ/5, Уклонение = 1/2 ЛВК; БкУ, Компл и СКО пересчитываются автоматически.</p>
@@ -183,12 +201,20 @@
                             {
                                 <input class="skill-name" @bind="skill.Name" maxlength="128" placeholder="Название" @bind:after="QueueSaveAsync" />
                                 <input class="skill-value" type="number" min="0" max="999" @bind="skill.Value" @bind:after="QueueSaveAsync" />
+                                @if (CanRoll)
+                                {
+                                    <button class="roll-mini" title="Проверка навыка (обычная сложность)" @onclick='() => RollSkillAsync(skill.Name, skill.Value)'>@RollGlyph</button>
+                                }
                                 <button class="row-remove" title="Удалить навык" @onclick='() => RemoveAndSave(_skills, skill)'>✕</button>
                             }
                             else
                             {
                                 <span class="skill-name">@skill.Name</span>
                                 <span class="skill-value">@skill.Value%</span>
+                                @if (CanRoll)
+                                {
+                                    <button class="roll-mini" title="Проверка навыка (обычная сложность)" @onclick='() => RollSkillAsync(skill.Name, skill.Value)'>@RollGlyph</button>
+                                }
                             }
                         </div>
                     }
@@ -431,16 +457,29 @@
     /// <summary>Актор этого окна.</summary>
     [Parameter] public Guid ActorId { get; set; }
 
+    /// <summary>Кампания (для бросков — Фаза 2, ТЗ п. 4.5–4.6).</summary>
+    [Parameter] public Guid CampaignId { get; set; }
+
     /// <summary>Состав кампании (для привязки сыщика — Хранитель).</summary>
     [Parameter] public IReadOnlyList<MemberDto>? Members { get; set; }
 
     /// <summary>Роль вызывающего в кампании.</summary>
     [Parameter] public string Role { get; set; } = "Player";
 
+    /// <summary>Идентификатор текущего пользователя (самостоятельные броски — ТЗ п. 4.6).</summary>
+    [Parameter] public Guid CurrentUserId { get; set; }
+
+    /// <summary>Разрешены ли самостоятельные броски игроков (настройка кампании).</summary>
+    [Parameter] public bool AllowSelfRolls { get; set; } = true;
+
     private bool _loading = true;
     private string? _error;
     private ActorDetailDto? _detail;
     private long _portraitVersion;
+
+    private const string RollGlyph = "🎲";
+
+    private bool _rollingSheet;
 
     // Локальные копии для правки (автосохранение по onchange/blur)
     private string _name = "";
@@ -471,6 +510,18 @@
     private bool IsCard => _detail is not null && _detail.Type != "Pc";
     private bool IsMonster => _detail?.Type == "Monster";
     private bool CanEdit => _detail?.Permissions.CanEdit == true;
+
+    /// <summary>Кнопки бросков: Хранитель — за любого; игрок — только за своего сыщика
+    /// и при разрешённых самостоятельных бросках (ТЗ п. 4.6).</summary>
+    private bool CanRoll => _detail is not null &&
+        (IsKeeper || (AllowSelfRolls && _detail.Type == "Pc" && _detail.PlayerUserId == CurrentUserId));
+
+    private IEnumerable<(string Key, string Label, int Value)> CharacteristicsToRoll() =>
+    [
+        ("char:Str", "СИЛ", _str), ("char:Con", "ВЫН", _con), ("char:Siz", "ТЕЛ", _siz),
+        ("char:Dex", "ЛВК", _dex), ("char:App", "НАР", _app), ("char:Int", "ИНТ", _int),
+        ("char:Pow", "МОЩ", _pow), ("char:Edu", "ОБР", _edu)
+    ];
 
     /// <summary>Полные данные пришли с сервера (лист, а не карточка vitals).</summary>
     private bool HasFullData => _detail is not null && (_detail.Skills.Count > 0 || _detail.Permissions.CanEdit);
@@ -770,6 +821,54 @@
     }
 
     private static string FormatBuild(int build) => build > 0 ? $"+{build}" : build.ToString();
+
+    // ── Броски (Фаза 2, ТЗ п. 4.5–4.6): быстрые проверки обычной сложности ──
+    // Трудную/чрезвычайную сложность, модификаторы и скрытые броски Хранитель задаёт
+    // инструментами панели журнала; тут — мгновенный бросок кнопкой у нужной строки.
+
+    private async Task RollTargetAsync(string targetKey)
+    {
+        if (_detail is null || _rollingSheet) return;
+        _rollingSheet = true;
+        try
+        {
+            if (IsKeeper)
+            {
+                await Api.RollCheckAsync(CampaignId, new RollCheckRequest(
+                    _detail.Id, targetKey, "Regular", 0, 0, Hidden: false, Reason: null));
+            }
+            else
+            {
+                await Api.SelfRollAsync(CampaignId, new SelfRollRequest(
+                    _detail.Id, targetKey, "Regular", 0, 0, Reason: null, LuckToSpend: 0));
+            }
+
+            Ui.OpenRightDrawer(); // результат появляется в журнале правой панели
+        }
+        catch (HttpRequestException)
+        {
+            // Обрыв связи (ТЗ п. 6): бросок уйдёт при восстановлении (решение №1).
+            if (await Offline.EnqueueAsync("POST",
+                    $"/api/campaigns/{CampaignId}/rolls/{(IsKeeper ? "check" : "self")}",
+                    IsKeeper
+                        ? new RollCheckRequest(_detail.Id, targetKey, "Regular", 0, 0, false, null)
+                        : new SelfRollRequest(_detail.Id, targetKey, "Regular", 0, 0, null, 0)))
+            {
+                await Js.InvokeVoidAsync("alert", "Связь потеряна — бросок уйдёт при её восстановлении.");
+            }
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+        finally
+        {
+            _rollingSheet = false;
+        }
+    }
+
+    private Task RollSkillAsync(string name, int value) =>
+        RollTargetAsync($"skill:{name.Trim()}");
 
     private sealed class SkillRow
     {

@@ -13,6 +13,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KeeperAssistant.Domain\KeeperAssistant.Domain.csproj" />
+    <!-- Фаза 2: сервис бросков строит журнальные DTO (RollDto/JournalEntryDto) прямо
+         при выборке, чтобы очистка по ролям и имена авторов жили рядом с данными.
+         Contracts не зависит ни от чего — правило слоёв не нарушается. -->
+    <ProjectReference Include="..\KeeperAssistant.Contracts\KeeperAssistant.Contracts.csproj" />
   </ItemGroup>
 
 </Project>

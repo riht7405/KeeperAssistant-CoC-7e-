@@ -1,0 +1,127 @@
+@* Запись журнала: бросок d100 или формулы (ТЗ п. 4.7). Скрытые броски приходят с
+   очищенными числами для не-Хранителя — «текстовое описание» по ТЗ п. 4.5. *@
+<div class="journal-line">
+    <span class="journal-time">@Roll.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+    <span class="journal-main">
+        <span class="journal-text">
+            <strong>@(Roll.ActorName ?? "Свободный бросок")</strong>
+            @if (Roll.OpposedSide is not null)
+            {
+                <span class="chip chip-tiny">встречный · сторона @Roll.OpposedSide</span>
+            }
+            — @Roll.TargetName@(Roll.TargetValue is { } v && Roll.Kind is "Skill" or "Characteristic" or "Luck" ? $" {v}%" : "")
+            @if (Roll.Hidden)
+            {
+                <span class="chip chip-tiny">скрытый</span>
+            }
+            @if (Roll.Pushed)
+            {
+                <span class="chip chip-tiny chip-warn" title="Повторная попытка после провала — последствия за провал">с риском</span>
+            }
+            @if (Roll.BonusDice > 0 || Roll.PenaltyDice > 0)
+            {
+                <span class="chip chip-tiny">
+                    @(Roll.BonusDice > 0 ? $"+{Roll.BonusDice}Б" : "")@(Roll.PenaltyDice > 0 ? $"−{Roll.PenaltyDice}Ш" : "")
+                </span>
+            }
+        </span>
+
+        @if (Roll.Hidden && Roll.RolledValue == 0 && Roll.SuccessLevel is null)
+        {
+            <span class="journal-outcome journal-outcome-hidden">результат знает только Хранитель</span>
+        }
+        else if (Roll.Kind is "Skill" or "Characteristic" or "Luck" or "San")
+        {
+            <span class="journal-outcome">
+                <strong class="@LevelClass(Roll.SuccessLevel)">@Roll.RolledValue</strong>
+                @if (Roll.Kind is not "San")
+                {
+                    <span>против @Roll.TargetValue → @Display.SuccessLevel(Roll.SuccessLevel)</span>
+                }
+                else
+                {
+                    <span>→ @Display.SuccessLevel(Roll.SuccessLevel)</span>
+                }
+                @if (Roll.LuckSpent > 0)
+                {
+                    <span class="chip chip-tiny chip-ok" title="Потрачена Удача: провал переведён в обычный успех">−@Roll.LuckSpent Удачи</span>
+                }
+            </span>
+            @if (Roll.Kind is "Skill" or "Characteristic" && Roll.SuccessLevel == "Failure" && Roll.LuckSpent == 0 && !Roll.Pushed && CanLuck)
+            {
+                <span class="journal-actions">
+                    @if (LuckEnabled)
+                    {
+                        <button class="btn btn-ghost btn-sm" @onclick='() => LuckRequested.InvokeAsync()'
+                                title="Тратить Удачу после провала: 1 пункт за 1 процент до обычного успеха (глава 5)">
+                            Потратить Удачу (@(Roll.RolledValue - (Roll.TargetValue ?? 0)))
+                        </button>
+                    }
+                    @if (!Roll.Hidden && CanPush)
+                    {
+                        <button class="btn btn-ghost btn-sm" @onclick='() => PushRequested.InvokeAsync()'
+                                title="Повторная попытка с риском: за провал отвечает Хранитель, Удачу тратить нельзя">
+                            С риском
+                        </button>
+                    }
+                </span>
+            }
+            @if (Roll.Kind == "San" && Roll.SanLossApplied is { } loss)
+            {
+                <span class="journal-sub">
+                    потеря @loss РАС (@Roll.Expression)
+                    @if (!string.IsNullOrEmpty(Roll.SanOutcome))
+                    {
+                        <em>— @Display.SanOutcome(Roll.SanOutcome)</em>
+                    }
+                </span>
+            }
+        }
+        else
+        {
+            <span class="journal-outcome">
+                <strong>@Roll.RolledValue</strong>
+                <span>@(Roll.Expression ?? "")</span>
+            </span>
+            @if (Roll.FormulaBreakdown is not null)
+            {
+                <span class="journal-sub">@Roll.FormulaBreakdown</span>
+            }
+            @if (Roll.DamageApplied is { } applied)
+            {
+                <span class="journal-sub">применено к цели: @applied</span>
+            }
+        }
+
+        @if (Roll.Reason is not null)
+        {
+            <span class="journal-sub journal-reason">@Roll.Reason</span>
+        }
+    </span>
+</div>
+
+@code {
+    [Parameter] public RollDto Roll { get; set; } = null!;
+
+    /// <summary>Показывать кнопки потраченной Удачи/повторной попытки: автор броска
+    /// или Хранитель (ТЗ п. 4.5 «трата удачи до/после», pushed roll).</summary>
+    [Parameter] public bool CanLuck { get; set; }
+
+    [Parameter] public bool CanPush { get; set; }
+
+    [Parameter] public bool LuckEnabled { get; set; } = true;
+
+    [Parameter] public EventCallback LuckRequested { get; set; }
+
+    [Parameter] public EventCallback PushRequested { get; set; }
+
+    private static string LevelClass(string? level) => level switch
+    {
+        "Critical" => "level-critical",
+        "Extreme" => "level-extreme",
+        "Hard" => "level-hard",
+        "Regular" => "level-regular",
+        "Fumble" => "level-fumble",
+        _ => "level-failure"
+    };
+}

@@ -87,6 +87,8 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<CampaignService>();
 builder.Services.AddScoped<InviteService>();
 builder.Services.AddScoped<ActorService>();
+// Фаза 2: движок бросков 7e, предложения бросков, журнал с откатом vitals (ТЗ п. 4.5–4.7).
+builder.Services.AddScoped<RollService>();
 // Локальное хранилище портретов (ТЗ п. 9 «Файлы»): data/uploads/actors в каталоге данных.
 builder.Services.AddSingleton<IActorFileStore>(new ActorFileStore(KeeperPaths.ResolveDataDirectory(builder.Configuration)));
 // Реальное время: слой данных уведомляет через интерфейс, хаб рассылает группе кампании.
@@ -102,6 +104,8 @@ builder.Services.AddScoped<ConnectionStatusService>();
 // (в Server-фазе канал не открывается — CampaignRealtimeService сам проверяет браузер).
 builder.Services.AddScoped<WorkspaceUiState>();
 builder.Services.AddScoped<CampaignRealtimeService>();
+// Фаза 2: офлайн-очередь бросков (Server-фаза её не наполняет, но инъекция нужна разметке).
+builder.Services.AddScoped<OfflineRollQueue>();
 
 // ── SignalR: фундамент реального времени (синхронизация холста, броски, чат — последующие фазы).
 // Хаб статуса уже сейчас демонстрирует устойчивость к обрывам: авто-reconnect с нарастающей задержкой.
@@ -150,6 +154,7 @@ app.MapStaticAssets();
 app.MapAccountEndpoints();
 app.MapApiEndpoints();
 app.MapActorEndpoints();
+app.MapRollEndpoints();
 app.MapHub<StatusHub>("/hubs/status");
 app.MapHub<CampaignHub>("/hubs/campaign");
 app.MapRazorComponents<App>()

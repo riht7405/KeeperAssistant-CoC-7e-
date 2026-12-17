@@ -141,7 +141,87 @@ public class ApiClient
 
     public string PortraitUrl(Guid actorId) => $"/api/actors/{actorId}/portrait";
 
+    // ── Фаза 2: броски, предложения, журнал (ТЗ п. 4.5–4.7) ──
+
+    public async Task<List<JournalEntryDto>> GetJournalAsync(Guid campaignId, string? kind = null, Guid? actorId = null, Guid? authorId = null, int take = 100)
+    {
+        var query = new List<string>();
+        if (kind is not null) query.Add($"kind={Uri.EscapeDataString(kind)}");
+        if (actorId is { } a) query.Add($"actorId={a}");
+        if (authorId is { } u) query.Add($"authorId={u}");
+        query.Add($"take={take}");
+        var suffix = query.Count > 0 ? "?" + string.Join("&", query) : "";
+        return await ReadAsync<List<JournalEntryDto>>(await _http.GetAsync($"/api/campaigns/{campaignId}/journal{suffix}"));
+    }
+
+    public async Task<List<SuggestionDto>> GetSuggestionsAsync(Guid campaignId) =>
+        await ReadAsync<List<SuggestionDto>>(await _http.GetAsync($"/api/campaigns/{campaignId}/suggestions"));
+
+    public async Task CreateSuggestionAsync(Guid campaignId, CreateSuggestionRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/suggestions", request));
+
+    public async Task UpdateSuggestionAsync(Guid suggestionId, UpdateSuggestionRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/suggestions/{suggestionId}/update", request));
+
+    public async Task CancelSuggestionAsync(Guid suggestionId) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/suggestions/{suggestionId}/cancel", null));
+
+    public async Task<RollOutcomeDto> ExecuteSuggestionAsync(Guid suggestionId, int luckToSpend = 0) =>
+        await ReadAsync<RollOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/suggestions/{suggestionId}/execute", new ExecuteSuggestionRequest(luckToSpend)));
+
+    public async Task<RollOutcomeDto> RollCheckAsync(Guid campaignId, RollCheckRequest request) =>
+        await ReadAsync<RollOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/check", request));
+
+    public async Task<RollOutcomeDto> SelfRollAsync(Guid campaignId, SelfRollRequest request) =>
+        await ReadAsync<RollOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/self", request));
+
+    public async Task<RollOutcomeDto> FreeRollAsync(Guid campaignId, FreeRollRequest request) =>
+        await ReadAsync<RollOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/free", request));
+
+    public async Task<SanOutcomeDto> RollSanityAsync(Guid campaignId, SanRollRequest request) =>
+        await ReadAsync<SanOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/sanity", request));
+
+    public async Task<DamageOutcomeDto> RollDamageAsync(Guid campaignId, DamageRollRequest request) =>
+        await ReadAsync<DamageOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/damage", request));
+
+    public async Task<OpposedOutcomeDto> RollOpposedAsync(Guid campaignId, OpposedRollRequest request) =>
+        await ReadAsync<OpposedOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/rolls/opposed", request));
+
+    public async Task<LuckOutcomeDto> SpendLuckAsync(Guid rollId) =>
+        await ReadAsync<LuckOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/rolls/{rollId}/luck", null));
+
+    public async Task<RollOutcomeDto> PushRollAsync(Guid rollId) =>
+        await ReadAsync<RollOutcomeDto>(await WriteAsync(HttpMethod.Post, $"/api/rolls/{rollId}/push", null));
+
+    public async Task UndoVitalsAsync(Guid eventId) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/journal/{eventId}/undo", null));
+
     // ── Транспорт ──
+
+    /// <summary>
+    /// Переотправка действия из офлайн-очереди (решение №1 Architecture Review):
+    /// возвращает HTTP-статус вместо выбрасывания исключений — очередь сама решает,
+    /// закрывать действие или оставлять до следующей попытки.
+    /// </summary>
+    public async Task<int> SendRawAsync(string method, string url, string? jsonBody)
+    {
+        await AttachXsrfAsync();
+        using var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (jsonBody is not null)
+        {
+            request.Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json");
+        }
+
+        try
+        {
+            using var response = await _http.SendAsync(request);
+            return (int)response.StatusCode;
+        }
+        catch (HttpRequestException)
+        {
+            return 599; // сеть ещё недоступна — действие остаётся в очереди
+        }
+    }
 
     private async Task<HttpResponseMessage> WriteAsync(HttpMethod method, string url, object? body)
     {

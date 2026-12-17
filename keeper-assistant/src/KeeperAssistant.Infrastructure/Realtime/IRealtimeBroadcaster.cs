@@ -24,4 +24,13 @@ public interface IRealtimeBroadcaster
     /// <summary>Изменение кампании (настройки, реквизиты): участники перечитывают данные,
     /// чтобы новые правила (видимость листов, удача) применились без перезахода.</summary>
     Task CampaignChangedAsync(Guid campaignId, CancellationToken ct = default);
+
+    /// <summary>Новый бросок или запись журнала (ТЗ п. 4.5–4.7): участники перечитывают
+    /// журнал и предложения у API — каждый получает свою, очищенную по ролям, копию
+    /// (скрытые броски не раскрывают значения другим участникам).</summary>
+    Task RollsChangedAsync(Guid campaignId, CancellationToken ct = default);
+
+    /// <summary>Предложение броска создано/изменено/исполнено/отменено (ТЗ п. 4.6):
+    /// карточки у игроков и список Хранителя обновляются мгновенно.</summary>
+    Task SuggestionsChangedAsync(Guid campaignId, CancellationToken ct = default);
 }

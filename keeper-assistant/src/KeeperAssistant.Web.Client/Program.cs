@@ -24,5 +24,8 @@ builder.Services.AddScoped<ConnectionStatusService>();
 // и канал реального времени кампании.
 builder.Services.AddScoped<WorkspaceUiState>();
 builder.Services.AddScoped<CampaignRealtimeService>();
+// Фаза 2: офлайн-очередь бросков — при обрыве связи действия переотправляются
+// при восстановлении (решение №1 из Architecture Review).
+builder.Services.AddScoped<OfflineRollQueue>();
 
 await builder.Build().RunAsync();

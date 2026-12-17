@@ -41,4 +41,28 @@ public sealed class SignalrRealtimeBroadcaster(IHubContext<CampaignHub> hub, ILo
             logger.LogWarning(ex, "Не удалось разослать campaignChanged кампании {CampaignId}", campaignId);
         }
     }
+
+    public async Task RollsChangedAsync(Guid campaignId, CancellationToken ct = default)
+    {
+        try
+        {
+            await hub.Clients.Group(CampaignHub.GroupName(campaignId)).SendAsync("rollsChanged", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Не удалось разослать rollsChanged кампании {CampaignId}", campaignId);
+        }
+    }
+
+    public async Task SuggestionsChangedAsync(Guid campaignId, CancellationToken ct = default)
+    {
+        try
+        {
+            await hub.Clients.Group(CampaignHub.GroupName(campaignId)).SendAsync("suggestionsChanged", ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Не удалось разослать suggestionsChanged кампании {CampaignId}", campaignId);
+        }
+    }
 }

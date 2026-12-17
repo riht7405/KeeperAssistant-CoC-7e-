@@ -1,0 +1,110 @@
+@* SAN-бросок (ТЗ п. 4.5, глава 8 Книги Хранителя): потеря «1/1d6» — до черты при успехе,
+   после — при провале; крах отнимает максимум. Сервер сам делает ИНТ-проверку при потере
+   ≥ 5 и назначает временное безумие (1d10 часов). Бонус-кубы к проверкам Рассудка
+   не применяются — поле не показывается (правило главы 8). *@
+@inject ApiClient Api
+
+<div class="modal-card">
+    <div class="modal-head">
+        <h2>Проверка Рассудка</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <label>
+            Актор (рассудок проверяется по текущему значению РАС)
+            <select @bind="_actorId">
+                <option value="">— выберите сыщика или NPC —</option>
+                @foreach (var actor in Actors.Where(a => a.Type != "Monster"))
+                {
+                    <option value="@actor.Id">@actor.Name (РАС @actor.Stats.San)</option>
+                }
+            </select>
+        </label>
+
+        <div class="inline-fields">
+            <label>
+                Потеря при успехе
+                <input @bind="_successLoss" maxlength="64" placeholder="1" />
+            </label>
+            <label>
+                Потеря при провале
+                <input @bind="_failLoss" maxlength="64" placeholder="1d6" />
+            </label>
+        </div>
+        <p class="section-note">Формат как в сценариях: «1/1d6», «0/1d4». Крах = максимум потери.</p>
+
+        <label>
+            Причина (что увидел сыщик)
+            <input @bind="_reason" maxlength="512" placeholder="упырь, пожирающий тело в склепе" />
+        </label>
+
+        @if (_result is not null)
+        {
+            <div class="roll-result-note">
+                Бросок: <strong>@_result?.SuccessLevel</strong>
+                @if (_result?.SanLoss is { } loss)
+                {
+                    <span>потеря @loss РАС.</span>
+                }
+                @if (_result?.Outcome is { } outcome && outcome != "None")
+                {
+                    <em>@Display.SanOutcome(outcome)</em>
+                }
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="form-error">@Display.Error(_error)</div>
+        }
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Закрыть</button>
+        <button class="btn btn-primary" disabled="@(_rolling || _actorId is null)" @onclick="RollAsync">
+            @(_rolling ? "Бросаем…" : "Бросить")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    [Parameter] public EventCallback Completed { get; set; }
+
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private Guid? _actorId;
+    private string _successLoss = "1";
+    private string _failLoss = "1d6";
+    private string _reason = "";
+    private SanOutcomeDto? _result;
+    private string? _error;
+    private bool _rolling;
+
+    private async Task RollAsync()
+    {
+        _error = null;
+        _rolling = true;
+        try
+        {
+            _result = await Api.RollSanityAsync(CampaignId, new SanRollRequest(
+                _actorId!.Value, _successLoss, _failLoss,
+                string.IsNullOrWhiteSpace(_reason) ? null : _reason));
+            await Completed.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        finally
+        {
+            _rolling = false;
+        }
+    }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}

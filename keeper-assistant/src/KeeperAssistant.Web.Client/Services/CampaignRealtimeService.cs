@@ -31,6 +31,16 @@ public sealed class CampaignRealtimeService(
     /// <summary>Событие: изменилась кампания (настройки) — перечитать кампанию и списки.</summary>
     public event Action? CampaignChanged;
 
+    /// <summary>Событие: новый бросок или запись журнала (Фаза 2, ТЗ п. 4.5–4.7) —
+    /// перечитать журнал, предложения и списки акторов (vitals могли измениться).</summary>
+    public event Action? RollsChanged;
+
+    /// <summary>Событие: предложение броска создано/исполнено/отменено (ТЗ п. 4.6).</summary>
+    public event Action? SuggestionsChanged;
+
+    /// <summary>Соединение восстановлено после разрыва — момент переотправки офлайн-очереди.</summary>
+    public event Action? Reconnected;
+
     public event Action? StateChanged;
 
     public async Task StartAsync(Guid campaignId)
@@ -54,6 +64,8 @@ public sealed class CampaignRealtimeService(
         _hub.On<PresenceDto>("presence", dto => PresenceSnapshot?.Invoke(dto));
         _hub.On<PresenceChangeDto>("memberPresence", dto => PresenceChanged?.Invoke(dto));
         _hub.On("campaignChanged", () => CampaignChanged?.Invoke());
+        _hub.On("rollsChanged", () => RollsChanged?.Invoke());
+        _hub.On("suggestionsChanged", () => SuggestionsChanged?.Invoke());
 
         _hub.Reconnecting += _ =>
         {
@@ -66,6 +78,7 @@ public sealed class CampaignRealtimeService(
         {
             State = ConnectionState.Connected;
             StateChanged?.Invoke();
+            Reconnected?.Invoke();
             return Task.CompletedTask;
         };
 

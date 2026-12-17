@@ -23,6 +23,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<Actor> Actors => Set<Actor>();
 
+    // ── Фаза 2: движок бросков, предложения, журнал (ТЗ п. 5: DiceRoll, RollSuggestion, JournalEvent) ──
+    public DbSet<DiceRoll> DiceRolls => Set<DiceRoll>();
+
+    public DbSet<RollSuggestion> RollSuggestions => Set<RollSuggestion>();
+
+    public DbSet<JournalEvent> JournalEvents => Set<JournalEvent>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);

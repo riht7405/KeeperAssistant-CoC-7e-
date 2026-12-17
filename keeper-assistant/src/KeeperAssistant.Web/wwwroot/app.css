@@ -1170,3 +1170,204 @@ input[readonly] { color: var(--ink-dim); }
     .workspace-actions { width: 100%; justify-content: flex-start; }
     .list-row { grid-template-columns: 1fr auto; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Фаза 2: движок бросков, предложения, журнал (ТЗ п. 4.5–4.7)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.panel-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+}
+
+.panel-card-head h3 { margin: 0; }
+
+/* ── Предложения бросков ── */
+
+.suggestion-card {
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    margin-bottom: 0.55rem;
+    background: color-mix(in srgb, var(--accent) 6%, var(--bg-2));
+    display: grid;
+    gap: 0.4rem;
+}
+
+.suggestion-card.busy { opacity: 0.6; pointer-events: none; }
+
+.suggestion-headline {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.suggestion-mods { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+
+.suggestion-reason {
+    margin: 0;
+    color: var(--ink-faint);
+    font-style: italic;
+    font-size: 0.86rem;
+}
+
+.suggestion-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.suggestion-luck {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.88rem;
+    color: var(--ink-faint);
+}
+
+.suggestion-luck input {
+    width: 5.5rem;
+    padding: 0.25rem 0.5rem;
+}
+
+/* ── Инструменты Хранителя ── */
+
+.keeper-tools { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.55rem; }
+
+.free-roll {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.88rem;
+    color: var(--ink-faint);
+}
+
+.free-roll input { width: 100%; }
+
+.free-roll-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 0.45rem;
+}
+
+.check-line { display: flex; align-items: center; gap: 0.4rem; font-size: 0.88rem; color: var(--ink-faint); }
+
+.roll-result-note {
+    margin-top: 0.6rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+    background: color-mix(in srgb, var(--ok) 8%, var(--bg-2));
+    font-size: 0.9rem;
+}
+
+/* ── Журнал ── */
+
+.journal-filters { display: grid; gap: 0.3rem; margin-bottom: 0.5rem; }
+
+.journal-filter {
+    width: 100%;
+    font-size: 0.82rem;
+    padding: 0.3rem 0.4rem;
+}
+
+.journal-list { display: grid; gap: 0.55rem; max-height: 52vh; overflow-y: auto; padding-right: 2px; }
+
+.journal-entry { border-left: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); padding-left: 0.55rem; display: grid; gap: 0.3rem; }
+
+.journal-line { display: flex; gap: 0.5rem; align-items: flex-start; }
+
+.journal-time { color: var(--ink-faint); font-size: 0.75rem; white-space: nowrap; margin-top: 0.15rem; }
+
+.journal-main { display: grid; gap: 0.15rem; min-width: 0; }
+
+.journal-text { font-size: 0.88rem; display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
+
+.journal-outcome { font-size: 0.88rem; display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+
+.journal-outcome-hidden { color: var(--warn); font-style: italic; }
+
+.journal-sub { font-size: 0.8rem; color: var(--ink-faint); }
+
+.journal-reason { font-style: italic; }
+
+.journal-undone { color: var(--ok); }
+
+.journal-suggestion .journal-text { color: var(--ink-faint); }
+
+.journal-undo { margin-top: 0.2rem; }
+
+.chip-tiny { font-size: 0.68rem; padding: 0.05rem 0.4rem; }
+
+/* Цвета уровней успеха — лунный свет и кровь */
+.level-critical { color: var(--accent-strong); text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+.level-extreme  { color: var(--accent-strong); }
+.level-hard     { color: var(--ok); }
+.level-regular  { color: var(--ink); }
+.level-failure  { color: var(--warn); }
+.level-fumble   { color: var(--danger); text-shadow: 0 0 8px color-mix(in srgb, var(--danger) 40%, transparent); }
+
+.chip-ok    { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.chip-warn  { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.chip-danger{ color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+
+/* ── Кнопки бросков на листах (Фаза 2) ── */
+
+.roll-mini {
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    background: transparent;
+    color: var(--ink-faint);
+    border-radius: 6px;
+    width: 1.7rem;
+    height: 1.7rem;
+    line-height: 1;
+    font-size: 0.85rem;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.roll-mini:hover { color: var(--accent-strong); border-color: var(--accent); }
+
+.roll-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.5rem;
+}
+
+.roll-strip-label { font-size: 0.8rem; color: var(--ink-faint); }
+
+.roll-chip {
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    background: transparent;
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 0.12rem 0.6rem;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.roll-chip:hover { color: var(--accent-strong); border-color: var(--accent); }
+
+/* ── Модалки бросков ── */
+
+.opposed-side {
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-radius: 10px;
+    padding: 0.6rem 0.7rem;
+    margin-bottom: 0.6rem;
+    display: grid;
+    gap: 0.45rem;
+}
+
+.opposed-side h4 { margin: 0; font-size: 0.85rem; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.06em; }
+
+.journal-actions { display: flex; gap: 0.35rem; margin-top: 0.25rem; flex-wrap: wrap; }

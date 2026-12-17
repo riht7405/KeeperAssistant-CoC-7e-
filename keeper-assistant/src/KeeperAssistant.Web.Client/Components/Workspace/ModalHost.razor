@@ -32,6 +32,36 @@
                                   Confirmed="ConfirmDeleteActorAsync"
                                   Cancelled="CloseModal" />
                     break;
+
+                // ── Фаза 2: инструменты бросков (ТЗ п. 4.5, 4.6) ──
+                case "createSuggestion":
+                    <CreateSuggestionModal CampaignId="CampaignId"
+                                           Actors="Actors"
+                                           Members="Members"
+                                           Created="OnRollCompleted"
+                                           Cancelled="CloseModal" />
+                    break;
+
+                case "sanRoll":
+                    <SanRollModal CampaignId="CampaignId"
+                                  Actors="Actors"
+                                  Completed="OnRollCompleted"
+                                  Cancelled="CloseModal" />
+                    break;
+
+                case "damageRoll":
+                    <DamageRollModal CampaignId="CampaignId"
+                                     Actors="Actors"
+                                     Completed="OnRollCompleted"
+                                     Cancelled="CloseModal" />
+                    break;
+
+                case "opposedRoll":
+                    <OpposedRollModal CampaignId="CampaignId"
+                                      Actors="Actors"
+                                      Completed="OnRollCompleted"
+                                      Cancelled="CloseModal" />
+                    break;
             }
         </div>
     </div>
@@ -55,6 +85,9 @@
 
     /// <summary>Подтверждено удаление актора — страница исполняет удаление.</summary>
     [Parameter] public EventCallback<Guid> DeleteActorConfirmed { get; set; }
+
+    /// <summary>Бросок или предложение выполнено — vitals могли измениться, страница перечитывает акторов.</summary>
+    [Parameter] public EventCallback RollCompleted { get; set; }
 
     private void StopPropagation() { /* обработчик только для stopPropagation */ }
 
@@ -87,6 +120,11 @@
     {
         Ui.CloseModal();
         await ActorCreated.InvokeAsync(actor);
+    }
+
+    private async Task OnRollCompleted()
+    {
+        await RollCompleted.InvokeAsync();
     }
 
     private async Task OnSettingsSaved(CampaignDetailDto campaign)

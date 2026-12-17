@@ -1,0 +1,124 @@
+@* Бросок урона (ТЗ п. 4.5, глава 6): формула с токеном БкУ («1d10+db»), броня цели,
+   применение к актору. Сервер классифицирует ранение: половина макс. ПЗ — серьёзная
+   рана, больше максимума — мгновенная смерть (правила «Раны и лечение»). *@
+@inject ApiClient Api
+
+<div class="modal-card">
+    <div class="modal-head">
+        <h2>Бросок урона</h2>
+        <button class="icon-btn" title="Закрыть" @onclick="Cancel">✕</button>
+    </div>
+
+    <div class="modal-body">
+        <label>
+            Атакующий (для БкУ)
+            <select @bind="_attackerId">
+                <option value="">— без бонуса к урону —</option>
+                @foreach (var actor in Actors)
+                {
+                    <option value="@actor.Id">@actor.Name (БкУ @actor.Derived.Db)</option>
+                }
+            </select>
+        </label>
+
+        <label>
+            Формула урона
+            <input @bind="_expression" maxlength="64" placeholder="1d10+db" />
+        </label>
+        <p class="section-note">«2d6+3», «1d8+1d4», «1d10+db» — db раскроется в бонус к урону атакующего.</p>
+
+        <div class="inline-fields">
+            <label>
+                Цель
+                <select @bind="_targetId">
+                    <option value="">— без применения —</option>
+                    @foreach (var actor in Actors)
+                    {
+                        <option value="@actor.Id">@actor.Name (ПЗ @actor.Stats.Hp/@actor.Derived.HpMax)</option>
+                    }
+                </select>
+            </label>
+            <label>
+                Броня цели
+                <input type="number" min="0" max="100" @bind="_armor" />
+            </label>
+        </div>
+
+        <label class="check-line">
+            <input type="checkbox" @bind="_apply" />
+            Применить урон к цели (списание ПЗ, состояния «серьёзная рана» / «при смерти»)
+        </label>
+
+        <label>
+            Причина
+            <input @bind="_reason" maxlength="512" placeholder="выстрел в упор, «Кольт» д-ра Моргана" />
+        </label>
+
+        @if (_result is not null)
+        {
+            <div class="roll-result-note">
+                Урон: <strong>@_result?.Damage</strong>
+                @(_result?.Applied is { } a ? $"применено: −{a} ПЗ" : "без применения")
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <div class="form-error">@Display.Error(_error)</div>
+        }
+    </div>
+
+    <div class="modal-actions">
+        <button class="btn btn-ghost" @onclick="Cancel">Закрыть</button>
+        <button class="btn btn-primary" disabled="@_rolling" @onclick="RollAsync">
+            @(_rolling ? "Бросаем…" : "Бросить")
+        </button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    [Parameter] public EventCallback Completed { get; set; }
+
+    [Parameter] public EventCallback Cancelled { get; set; }
+
+    private Guid? _attackerId;
+    private Guid? _targetId;
+    private string _expression = "1d10";
+    private int _armor;
+    private bool _apply = true;
+    private string _reason = "";
+    private DamageOutcomeDto? _result;
+    private string? _error;
+    private bool _rolling;
+
+    private async Task RollAsync()
+    {
+        _error = null;
+        _rolling = true;
+        try
+        {
+            _result = await Api.RollDamageAsync(CampaignId, new DamageRollRequest(
+                _attackerId,
+                _expression,
+                _armor,
+                _targetId,
+                _apply && _targetId is not null,
+                string.IsNullOrWhiteSpace(_reason) ? null : _reason));
+            await Completed.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Code;
+        }
+        finally
+        {
+            _rolling = false;
+        }
+    }
+
+    private Task Cancel() => Cancelled.InvokeAsync();
+}

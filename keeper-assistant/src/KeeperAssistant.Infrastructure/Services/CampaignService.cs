@@ -170,6 +170,20 @@ public sealed class CampaignService(
         return (campaign, null);
     }
 
+    /// <summary>Акторы кампании по списку идентификаторов (карточки предложений бросков, Фаза 2).</summary>
+    public async Task<List<Actor>> ListActorsByIdsAsync(Guid campaignId, IReadOnlyList<Guid> actorIds)
+    {
+        if (actorIds.Count == 0) return [];
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+
+        var actors = await db.Actors.AsNoTracking()
+            .Where(a => a.CampaignId == campaignId && actorIds.Contains(a.Id))
+            .ToListAsync();
+
+        return actors.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
     /// <summary>Проверка роли Хранителя в кампании — общий предикат прав (ActorService, InviteService).</summary>
     public static async Task<bool> IsKeeperAsync(AppDbContext db, Guid campaignId, Guid userId)
     {

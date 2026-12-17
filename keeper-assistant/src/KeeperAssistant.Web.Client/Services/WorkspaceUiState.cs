@@ -106,6 +106,16 @@ public sealed class WorkspaceUiState(IJSRuntime js) : IDisposable
         QueuePersist();
     }
 
+    /// <summary>Открыть правую панель без переключения (результат броска — в журнале).</summary>
+    public void OpenRightDrawer()
+    {
+        if (RightDrawerOpen) return;
+
+        RightDrawerOpen = true;
+        RaiseChanged();
+        QueuePersist();
+    }
+
     // ── Модальные окна ──
 
     public void OpenModal(ModalSpec spec)

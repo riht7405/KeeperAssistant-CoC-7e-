@@ -1,19 +1,441 @@
-@* Правая выдвижная панель — каркас (ТЗ п. 1.2, 4.2): журнал бросков, предложения
-   бросков и чат подключаются в Фазах 2 и 7; сейчас — рамки поверхностей, чтобы
-   механизм панелей был виден и занятые места не приходилось искать позже. *@
+@* Правая выдвижная панель (ТЗ п. 4.2, 4.5–4.7, Фаза 2): активные предложения бросков
+   с кнопкой «Бросить» у игрока, инструменты Хранителя (свободный бросок, РАС, урон,
+   встречный, предложить бросок) и журнал кампании с фильтрами и откатом vitals (п. 2.8).
+   Скрытые броски приходят очищенными с сервера: игрокам — только текстовое описание.
+   При обрыве связи броски уходят в офлайн-очередь и переотправляются при восстановлении
+   (решение №1 из Architecture Review). *@
+@implements IDisposable
+@inject ApiClient Api
+@inject CampaignRealtimeService Realtime
+@inject WorkspaceUiState Ui
+@inject OfflineRollQueue Offline
+@inject IJSRuntime Js
+
 <div class="panel-inner">
+    @* ── Предложения бросков (ТЗ п. 4.6) ── *@
     <div class="panel-card">
-        <h3>Предложения бросков</h3>
-        <p class="section-note">Фаза 2: карточки «Бросить» от Хранителя появятся здесь.</p>
+        <div class="panel-card-head">
+            <h3>Предложения бросков</h3>
+            @if (IsKeeper)
+            {
+                <button class="btn btn-ghost btn-sm" title="Создать предложение броска (ТЗ п. 4.6)"
+                        @onclick='() => Ui.OpenModal(new ModalSpec("createSuggestion"))'>+ Предложить</button>
+            }
+        </div>
+
+        @if (_suggestions.Count == 0)
+        {
+            <p class="section-note">
+                @(IsKeeper
+                    ? "Активных предложений нет. Создайте карточку броска для игрока."
+                    : "Хранитель ещё не предлагал бросков. Ваши инструменты — в листе сыщика.")
+            </p>
+        }
+        else
+        {
+            @foreach (var suggestion in _suggestions)
+            {
+                <div class="suggestion-card @(_executingSuggestionId == suggestion.Id ? "busy" : "")">
+                    <div class="suggestion-headline">
+                        <strong>@suggestion.ActorName</strong>
+                        <span class="chip">@suggestion.TargetName @suggestion.TargetValue%</span>
+                    </div>
+                    <div class="suggestion-mods">
+                        <span class="chip">сложность: @Display.Difficulty(suggestion.Difficulty)</span>
+                        @if (suggestion.BonusDice > 0)
+                        {
+                            <span class="chip chip-ok">+@suggestion.BonusDice бонус.</span>
+                        }
+                        @if (suggestion.PenaltyDice > 0)
+                        {
+                            <span class="chip chip-danger">+@suggestion.PenaltyDice штраф.</span>
+                        }
+                        @if (suggestion.Hidden)
+                        {
+                            <span class="chip">скрытое</span>
+                        }
+                        @if (suggestion.ExpiresAt is { } expires)
+                        {
+                            <span class="chip chip-warn">до @expires.ToLocalTime().ToString("HH:mm")</span>
+                        }
+                    </div>
+                    @if (suggestion.Reason is not null)
+                    {
+                        <p class="suggestion-reason">@suggestion.Reason</p>
+                    }
+                    @if (IsKeeper)
+                    {
+                        <div class="suggestion-actions">
+                            <span class="section-note">
+                                @(suggestion.TargetUserName is not null ? $"адресат: {suggestion.TargetUserName}" : "кто первый — игрок сыщика")
+                            </span>
+                            <button class="btn btn-danger btn-sm" @onclick='() => CancelSuggestionAsync(suggestion)'>Отменить</button>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (Campaign.Options.LuckEnabled)
+                        {
+                            <label class="suggestion-luck">
+                                Готов потратить Удачи
+                                <input type="number" min="0" max="99" value="@_luckCommitment" @onchange="OnLuckCommitmentChanged" />
+                            </label>
+                        }
+                        <button class="btn btn-primary btn-block" disabled="@(_executingSuggestionId is not null)"
+                                @onclick='() => ExecuteSuggestionAsync(suggestion)'>
+                            @(_executingSuggestionId == suggestion.Id ? "Бросаем…" : "Бросить")
+                        </button>
+                    }
+                </div>
+            }
+        }
     </div>
 
-    <div class="panel-card">
-        <h3>Журнал бросков</h3>
-        <p class="section-note">Фаза 2: хронология бросков с фильтрами и откатом изменений.</p>
-    </div>
+    @* ── Инструменты Хранителя (ТЗ п. 4.5) ── *@
+    @if (IsKeeper)
+    {
+        <div class="panel-card">
+            <h3>Инструменты</h3>
+            <div class="keeper-tools">
+                <button class="btn btn-ghost btn-sm" title="SAN-бросок с потерей «1/1d6» (глава 8)"
+                        @onclick='() => Ui.OpenModal(new ModalSpec("sanRoll"))'>Проверка РАС</button>
+                <button class="btn btn-ghost btn-sm" title="Бросок урона: формула + БкУ, броня, применение"
+                        @onclick='() => Ui.OpenModal(new ModalSpec("damageRoll"))'>Урон</button>
+                <button class="btn btn-ghost btn-sm" title="Встречный бросок: две стороны, сравнение уровней"
+                        @onclick='() => Ui.OpenModal(new ModalSpec("opposedRoll"))'>Встречный</button>
+            </div>
+            <label class="free-roll">
+                Свободный бросок
+                <input placeholder="2d6+3 или 1d10+db" @bind="_freeExpression" maxlength="64" />
+            </label>
+            <div class="free-roll-actions">
+                <label class="check-line"><input type="checkbox" @bind="_freeHidden" /> скрытый</label>
+                <button class="btn btn-primary btn-sm" disabled="@_freeRolling" @onclick="FreeRollAsync">Бросить</button>
+            </div>
+            @if (_toolError is not null)
+            {
+                <div class="form-error">@Display.Error(_toolError)</div>
+            }
+        </div>
+    }
 
+    @* ── Журнал (ТЗ п. 2.5, 4.7) ── *@
     <div class="panel-card">
-        <h3>Чат кампании</h3>
-        <p class="section-note">Фаза 7: каналы, Markdown, вложения.</p>
+        <div class="panel-card-head">
+            <h3>Журнал</h3>
+            @if (Offline.PendingCount > 0)
+            {
+                <span class="chip chip-warn" title="Броски уйдут при восстановлении связи">@Offline.PendingCount в очереди</span>
+            }
+        </div>
+
+        <div class="journal-filters">
+            <select @bind="_kindFilter" @bind:after="ReloadJournalAsync" class="journal-filter">
+                <option value="all">все события</option>
+                <option value="roll">броски</option>
+                <option value="vitals">изменения</option>
+                <option value="suggestion">предложения</option>
+            </select>
+            <select @bind="_actorFilter" @bind:after="ReloadJournalAsync" class="journal-filter">
+                <option value="">все акторы</option>
+                @foreach (var actor in Actors)
+                {
+                    <option value="@actor.Id">@actor.Name</option>
+                }
+            </select>
+            @if (IsKeeper)
+            {
+                <select @bind="_authorFilter" @bind:after="ReloadJournalAsync" class="journal-filter">
+                    <option value="">все авторы</option>
+                    @foreach (var member in Members)
+                    {
+                        <option value="@member.UserId">@member.DisplayName</option>
+                    }
+                </select>
+            }
+        </div>
+
+        @if (_journal.Count == 0)
+        {
+            <p class="section-note">Журнал пуст: броски, потери рассудка и предложения появятся здесь.</p>
+        }
+        else
+        {
+            <div class="journal-list">
+                @{
+                    var merged = new HashSet<Guid>();
+                }
+                @foreach (var entry in _journal)
+                {
+                    @if (merged.Contains(entry.EventId))
+                    {
+                        continue;
+                    }
+
+                    @* Встречный бросок: пара бросков одной группы сливается в одну карточку *@
+                    JournalEntryDto? partner = null;
+                    if (entry.Roll?.OpposedGroupId is { } groupId)
+                    {
+                        partner = _journal.FirstOrDefault(o =>
+                            o.Roll is not null &&
+                            o.Roll.OpposedGroupId == groupId &&
+                            o.Roll.Id != entry.Roll.Id &&
+                            !merged.Contains(o.EventId));
+                        if (partner is not null) merged.Add(partner.EventId);
+                    }
+
+                    <div class="journal-entry">
+                        @switch (entry.Kind)
+                        {
+                            case "roll":
+                                var first = (partner?.Roll?.OpposedSide ?? 99) < (entry.Roll?.OpposedSide ?? 99) ? partner : entry;
+                                var second = first == entry ? partner : entry;
+                                if (first?.Roll is not null)
+                                {
+                                    <JournalRoll Roll="@first.Roll" LuckEnabled="@Campaign.Options.LuckEnabled"
+                                                 CanLuck="@CanInteract(first.Roll)" CanPush="@CanInteract(first.Roll)"
+                                                 LuckRequested="@(() => SpendLuckAsync(first.Roll))"
+                                                 PushRequested="@(() => PushRollAsync(first.Roll))" />
+                                }
+                                if (second?.Roll is not null)
+                                {
+                                    <JournalRoll Roll="@second.Roll" LuckEnabled="@Campaign.Options.LuckEnabled"
+                                                 CanLuck="@CanInteract(second.Roll)" CanPush="@CanInteract(second.Roll)"
+                                                 LuckRequested="@(() => SpendLuckAsync(second.Roll))"
+                                                 PushRequested="@(() => PushRollAsync(second.Roll))" />
+                                }
+                                break;
+
+                            case "vitals":
+                            case "restore":
+                                if (entry.Vitals is not null)
+                                {
+                                    <JournalVitals Vitals="@entry.Vitals" UndoRequested="@(() => UndoVitalsAsync(entry))" />
+                                }
+                                break;
+
+                            case "suggestion":
+                                if (entry.Suggestion is not null)
+                                {
+                                    <div class="journal-line journal-suggestion">
+                                        <span class="journal-time">@entry.CreatedAt.ToLocalTime().ToString("HH:mm")</span>
+                                        <span class="journal-text">
+                                            @(entry.Suggestion.Action switch
+                                            {
+                                                "created" => $"Предложение броска: {entry.Suggestion.ActorName} — {entry.Suggestion.TargetName}",
+                                                "cancelled" => $"Предложение отменено: {entry.Suggestion.ActorName} — {entry.Suggestion.TargetName}",
+                                                _ => $"Предложение: {entry.Suggestion.ActorName} — {entry.Suggestion.TargetName}"
+                                            })
+                                        </span>
+                                    </div>
+                                }
+                                break;
+                        }
+                    </div>
+                }
+            </div>
+        }
     </div>
 </div>
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    [Parameter] public CampaignDetailDto Campaign { get; set; } = null!;
+
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    [Parameter] public IReadOnlyList<MemberDto> Members { get; set; } = [];
+
+    [Parameter] public string Role { get; set; } = "Player";
+
+    [Parameter] public Guid CurrentUserId { get; set; }
+
+    private bool IsKeeper => Role == "Keeper";
+
+    private List<SuggestionDto> _suggestions = [];
+    private List<JournalEntryDto> _journal = [];
+    private Guid? _executingSuggestionId;
+    private int _luckCommitment;
+    private string? _toolError;
+    private bool _freeRolling;
+
+    private string _freeExpression = "";
+    private bool _freeHidden;
+    private string _kindFilter = "all";
+    private Guid? _actorFilter;
+    private Guid? _authorFilter;
+
+    protected override void OnInitialized()
+    {
+        Realtime.RollsChanged += OnRealtimeChanged;
+        Realtime.SuggestionsChanged += OnRealtimeChanged;
+        Offline.Changed += OnOfflineChanged;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(ReloadSuggestionsAsync(), ReloadJournalAsync());
+    }
+
+    private void OnRealtimeChanged() => _ = InvokeAsync(async () =>
+    {
+        await ReloadSuggestionsAsync();
+        await ReloadJournalAsync();
+        StateHasChanged();
+    });
+
+    private void OnOfflineChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task ReloadSuggestionsAsync()
+    {
+        try
+        {
+            _suggestions = await Api.GetSuggestionsAsync(CampaignId);
+        }
+        catch
+        {
+            // Панель не должна падать из-за сбоя перечитывания — оставляем прошлое состояние.
+        }
+    }
+
+    private async Task ReloadJournalAsync()
+    {
+        try
+        {
+            _journal = await Api.GetJournalAsync(
+                CampaignId,
+                kind: _kindFilter == "all" ? null : _kindFilter,
+                actorId: _actorFilter,
+                authorId: _authorFilter,
+                take: 120);
+        }
+        catch
+        {
+            // Тихо сохраняем прежний список (офлайн-режим, обрыв связи).
+        }
+    }
+
+    /// <summary>Публичный хук для страницы: перечитать журнал после офлайн-переотправки.</summary>
+    public async Task RefreshAsync()
+    {
+        await Task.WhenAll(ReloadSuggestionsAsync(), ReloadJournalAsync());
+        StateHasChanged();
+    }
+
+    private async Task ExecuteSuggestionAsync(SuggestionDto suggestion)
+    {
+        _executingSuggestionId = suggestion.Id;
+        _toolError = null;
+        try
+        {
+            await Api.ExecuteSuggestionAsync(suggestion.Id, _luckCommitment);
+            _luckCommitment = 0;
+            Ui.OpenRightDrawer();
+            await RefreshAsync();
+        }
+        catch (HttpRequestException)
+        {
+            // Обрыв связи (ТЗ п. 6): бросок сохранится и уйдёт при восстановлении.
+            if (await Offline.EnqueueAsync("POST", $"/api/suggestions/{suggestion.Id}/execute",
+                    new ExecuteSuggestionRequest(_luckCommitment)))
+            {
+                await Js.InvokeVoidAsync("alert", "Связь потеряна — бросок уйдёт при её восстановлении.");
+            }
+        }
+        catch (ApiException ex)
+        {
+            _toolError = ex.Code;
+        }
+        finally
+        {
+            _executingSuggestionId = null;
+        }
+    }
+
+    private async Task CancelSuggestionAsync(SuggestionDto suggestion)
+    {
+        try
+        {
+            await Api.CancelSuggestionAsync(suggestion.Id);
+            await RefreshAsync();
+        }
+        catch (ApiException ex)
+        {
+            _toolError = ex.Code;
+        }
+    }
+
+    private async Task FreeRollAsync()
+    {
+        _toolError = null;
+        _freeRolling = true;
+        try
+        {
+            await Api.FreeRollAsync(CampaignId, new FreeRollRequest(null, _freeExpression, _freeHidden, null));
+            Ui.OpenRightDrawer();
+            await ReloadJournalAsync();
+        }
+        catch (ApiException ex)
+        {
+            _toolError = ex.Code;
+        }
+        finally
+        {
+            _freeRolling = false;
+        }
+    }
+
+    private void OnLuckCommitmentChanged(ChangeEventArgs e) =>
+        _luckCommitment = int.TryParse(e.Value?.ToString(), out var v) ? Math.Clamp(v, 0, 99) : 0;
+
+    /// <summary>Кнопки последействия — автору броска или Хранителю (ТЗ п. 4.5).</summary>
+    private bool CanInteract(RollDto roll) =>
+        IsKeeper || (CurrentUserId != Guid.Empty && roll.AuthorId == CurrentUserId);
+
+    private async Task SpendLuckAsync(RollDto roll)
+    {
+        try
+        {
+            await Api.SpendLuckAsync(roll.Id);
+            await Task.WhenAll(ReloadJournalAsync(), ReloadSuggestionsAsync());
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    private async Task PushRollAsync(RollDto roll)
+    {
+        try
+        {
+            await Api.PushRollAsync(roll.Id);
+            await ReloadJournalAsync();
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    private async Task UndoVitalsAsync(JournalEntryDto entry)
+    {
+        try
+        {
+            await Api.UndoVitalsAsync(entry.EventId);
+            await RefreshAsync();
+        }
+        catch (ApiException ex)
+        {
+            await Js.InvokeVoidAsync("alert", Display.Error(ex.Code));
+        }
+    }
+
+    public void Dispose()
+    {
+        Realtime.RollsChanged -= OnRealtimeChanged;
+        Realtime.SuggestionsChanged -= OnRealtimeChanged;
+        Offline.Changed -= OnOfflineChanged;
+    }
+}

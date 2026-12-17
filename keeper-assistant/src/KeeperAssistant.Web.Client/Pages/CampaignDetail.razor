@@ -5,6 +5,7 @@
 @inject NavigationManager Navigation
 @inject WorkspaceUiState Ui
 @inject CampaignRealtimeService Realtime
+@inject OfflineRollQueue Offline
 @inject IJSRuntime Js
 
 <PageTitle>@(_campaign?.Name ?? "Кампания") — Ассистент Хранителя</PageTitle>
@@ -40,7 +41,7 @@ else if (_campaign is not null)
             </div>
             <div class="workspace-actions">
                 <button class="ws-btn @(Ui.LeftDrawerOpen ? "active" : "")" title="Участники, листы сыщиков, NPC" @onclick="Ui.ToggleLeftDrawer">Листы</button>
-                <button class="ws-btn @(Ui.RightDrawerOpen ? "active" : "")" title="Предложения бросков, журнал (Фаза 2)" @onclick="Ui.ToggleRightDrawer">Журнал</button>
+                <button class="ws-btn @(Ui.RightDrawerOpen ? "active" : "")" title="Предложения бросков, журнал, инструменты Хранителя" @onclick="Ui.ToggleRightDrawer">Журнал</button>
                 @if (_isKeeper)
                 {
                     <button class="ws-btn" title="Ссылки-приглашения для игроков (ТЗ п. 1.8)" @onclick="ShowInvitesAsync">Пригласить</button>
@@ -155,8 +156,11 @@ else if (_campaign is not null)
                                     Close="CloseWindow"
                                     GeometryChanged="@((WindowGeometry g) => Ui.SetGeometry(window.Id, g.X, g.Y, g.W, g.H))">
                         <ActorWindow ActorId="window.ActorId"
+                                     CampaignId="Id"
                                      Members="@_campaign.Members"
-                                     Role="@(_isKeeper ? "Keeper" : "Player")" />
+                                     Role="@(_isKeeper ? "Keeper" : "Player")"
+                                     CurrentUserId="@(_currentUserId ?? Guid.Empty)"
+                                     AllowSelfRolls="@_campaign.Options.AllowPlayerSelfRolls" />
                     </FloatingWindow>
                 }
 
@@ -174,7 +178,12 @@ else if (_campaign is not null)
             </div>
 
             <aside class="drawer drawer-right @(Ui.RightDrawerOpen ? "open" : "")">
-                <RollsPanel />
+                <RollsPanel CampaignId="Id"
+                            Campaign="_campaign"
+                            Actors="_actors"
+                            Members="_campaign.Members"
+                            Role="@_role"
+                            CurrentUserId="@(_currentUserId ?? Guid.Empty)" />
             </aside>
         </div>
     </div>
@@ -186,7 +195,8 @@ else if (_campaign is not null)
                Actors="@_actors"
                ActorCreated="OnActorCreatedAsync"
                SettingsSaved="ReloadCampaignAsync"
-               DeleteActorConfirmed="DeleteActorConfirmedAsync" />
+               DeleteActorConfirmed="DeleteActorConfirmedAsync"
+               RollCompleted="ReloadActorsSilentAsync" />
 }
 
 @code {
@@ -215,6 +225,8 @@ else if (_campaign is not null)
         Realtime.CampaignChanged += OnRealtimeCampaignChanged;
         Realtime.PresenceSnapshot += OnPresenceSnapshot;
         Realtime.PresenceChanged += OnPresenceChanged;
+        Realtime.RollsChanged += OnRealtimeRollsChanged;
+        Realtime.Reconnected += OnRealtimeReconnected;
 
         try
         {
@@ -226,6 +238,7 @@ else if (_campaign is not null)
             if (_currentUserId is not null)
             {
                 await Ui.LoadPersistedAsync(Id, _currentUserId.Value);
+                await Offline.LoadAsync(Id, _currentUserId.Value);
             }
 
             await ReloadActorsAsync();
@@ -252,6 +265,27 @@ else if (_campaign is not null)
         _ = InvokeAsync(async () =>
         {
             await ReloadActorsAsync(silent: true);
+            StateHasChanged();
+        });
+
+    /// <summary>Бросок изменил vitals (SAN/урон/удача) — списки акторов обновляются у всех.</summary>
+    private void OnRealtimeRollsChanged() =>
+        _ = InvokeAsync(async () =>
+        {
+            await ReloadActorsAsync(silent: true);
+            StateHasChanged();
+        });
+
+    /// <summary>Связь восстановилась: офлайн-очередь бросков уходит на сервер
+    /// (ТЗ п. 6 «при возврате — актуальное состояние», решение №1 Architecture Review).</summary>
+    private void OnRealtimeReconnected() =>
+        _ = InvokeAsync(async () =>
+        {
+            var replayed = await Offline.FlushAsync((method, url, body) => Api.SendRawAsync(method, url, body));
+            if (replayed > 0)
+            {
+                await ReloadActorsAsync(silent: true);
+            }
             StateHasChanged();
         });
 
@@ -316,6 +350,12 @@ else if (_campaign is not null)
         {
             if (!silent) _error = ex.Message;
         }
+    }
+
+    private async Task ReloadActorsSilentAsync()
+    {
+        await ReloadActorsAsync(silent: true);
+        StateHasChanged();
     }
 
     // ── Окна акторов ──
@@ -437,5 +477,7 @@ else if (_campaign is not null)
         Realtime.CampaignChanged -= OnRealtimeCampaignChanged;
         Realtime.PresenceSnapshot -= OnPresenceSnapshot;
         Realtime.PresenceChanged -= OnPresenceChanged;
+        Realtime.RollsChanged -= OnRealtimeRollsChanged;
+        Realtime.Reconnected -= OnRealtimeReconnected;
     }
 }
