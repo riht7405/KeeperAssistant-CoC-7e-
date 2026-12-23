@@ -114,6 +114,13 @@
                             <button title="+1 РАС" @onclick='() => StepVitalAsync("san", 1)'>+</button>
                         </span>
                     }
+                    @* Проверка Рассудка (глава 8): у Хранителя — быстрый вызов модалки SAN
+                       прямо из листа; игрок бросает по карточке предложения от Хранителя. *@
+                    @if (IsKeeper && _detail.Stats.San > 0)
+                    {
+                        <button class="roll-mini" title="Проверка Рассудка: потери «успех/провал», безумие (глава 8)"
+                                @onclick='() => Ui.OpenModal(new ModalSpec("sanRoll", _detail.Id))'>@RollGlyph</button>
+                    }
                 </div>
                 <div class="vital">
                     <span class="vital-label">Удача</span>

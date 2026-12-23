@@ -121,8 +121,10 @@ public static class RollEndpoints
                 actor?.Type.ToString() ?? "Npc",
                 s.TargetUserId,
                 s.TargetUserId is { } tuid ? targetNames.GetValueOrDefault(tuid) : null,
-                s.TargetName, s.TargetValue, s.Difficulty.ToString(),
-                s.BonusDice, s.PenaltyDice, s.Reason, s.Hidden,
+                s.TargetName, s.TargetValue,
+                s.Kind.ToString(), s.Difficulty.ToString(),
+                s.BonusDice, s.PenaltyDice, s.SuccessLoss, s.FailLoss,
+                s.Reason, s.Hidden,
                 s.Status.ToString(), s.ExpiresAt, s.CreatedAt, s.RollId);
         }).ToList();
 
@@ -202,6 +204,7 @@ public static class RollEndpoints
             ? Results.Json(new
             {
                 rollId = roll!.Id,
+                rolledValue = roll.RolledValue,
                 sanLoss = roll.SanLossApplied,
                 outcome = roll.SanOutcomeValue.ToString(),
                 successLevel = roll.SuccessLevelValue?.ToString()
@@ -292,7 +295,8 @@ public static class RollEndpoints
         var input = new CreateSuggestionInput(
             request.ActorId, request.TargetKey, request.Difficulty,
             request.BonusDice, request.PenaltyDice, request.TargetUserId,
-            request.Reason, request.Hidden, request.ExpiresInMinutes);
+            request.Reason, request.Hidden, request.ExpiresInMinutes,
+            request.SuccessLoss, request.FailLoss);
 
         var (suggestion, error) = await rolls.CreateSuggestionAsync(id, userId.Value, input);
         return error is null

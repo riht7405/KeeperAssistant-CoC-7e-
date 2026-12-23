@@ -423,6 +423,88 @@ public class RollServiceTests : IDisposable
         Assert.Contains(detail.Gear.Conditions, c => c == "Неизлечимое безумие");
     }
 
+    // ── SAN-предложение игроку (ТЗ п. 4.5–4.6, глава 8): Хранитель задаёт потери,
+    //    игрок бросает — сервер выполняет полную механику безумия. ──
+
+    [Fact]
+    public async Task SanSuggestion_Create_FixesSanTarget_AndForcesRegularRules()
+    {
+        var before = (await _actors.GetForUserAsync(_investigatorId, _keeperId))!.Value.Actor.Stats.San;
+
+        var input = SuggestionInput(_investigatorId, "san", _playerId, difficulty: "Extreme", bonus: 3, penalty: 2);
+        var (suggestion, error) = await _rolls.CreateSuggestionAsync(_campaignId, _keeperId, input with { SuccessLoss = "1", FailLoss = "1d6" });
+
+        Assert.Null(error);
+        Assert.Equal(RollSuggestionKind.Sanity, suggestion!.Kind);
+        Assert.Equal("РАС", suggestion.TargetName);
+        Assert.Equal(before, suggestion.TargetValue);
+        Assert.Equal("san", suggestion.TargetKey);
+        // Глава 8: сложность и бонус-/штраф-кубы к проверке Рассудка не применяются.
+        Assert.Equal(Difficulty.Regular, suggestion.Difficulty);
+        Assert.Equal(0, suggestion.BonusDice);
+        Assert.Equal(0, suggestion.PenaltyDice);
+        Assert.Equal("1", suggestion.SuccessLoss);
+        Assert.Equal("1d6", suggestion.FailLoss);
+    }
+
+    [Fact]
+    public async Task SanSuggestion_InvalidLossExpression_Fails()
+    {
+        var bad = SuggestionInput(_investigatorId, "san") with { SuccessLoss = "глаз" };
+        var (_, error) = await _rolls.CreateSuggestionAsync(_campaignId, _keeperId, bad);
+        Assert.Equal("invalid_expression", error);
+
+        // Провал без потери («0/0») не имеет смысла — отвергаем.
+        var zero = SuggestionInput(_investigatorId, "san") with { FailLoss = "0" };
+        var (_, zeroError) = await _rolls.CreateSuggestionAsync(_campaignId, _keeperId, zero);
+        Assert.Equal("invalid_expression", zeroError);
+    }
+
+    [Fact]
+    public async Task SanSuggestion_OnMonster_Fails()
+    {
+        var monster = await _actors.CreateAsync(_campaignId, _keeperId, ActorType.Monster, "Гуль", "ghoul", null, null);
+        var (_, error) = await _rolls.CreateSuggestionAsync(
+            _campaignId, _keeperId, SuggestionInput(monster.Actor!.Id, "san"));
+        Assert.Equal("san_not_tracked", error);
+    }
+
+    [Fact]
+    public async Task Player_ExecutesSanSuggestion_LossApplied_VitalsEvent_SuggestionCompleted()
+    {
+        var before = (await _actors.GetForUserAsync(_investigatorId, _keeperId))!.Value.Actor.Stats.San;
+
+        var (suggestion, createError) = await _rolls.CreateSuggestionAsync(
+            _campaignId, _keeperId, SuggestionInput(_investigatorId, "san", _playerId));
+        Assert.Null(createError);
+
+        // Игрок жмёт «Бросить»; Удача к проверке Рассудка не применяется (глава 8).
+        var (roll, error) = await _rolls.ExecuteSuggestionAsync(suggestion!.Id, _playerId, luckToSpend: 7);
+        Assert.Null(error);
+        Assert.Equal(RollKind.San, roll!.Kind);
+        Assert.Equal(0, roll.LuckSpent);
+        Assert.InRange(roll.RolledValue, 1, 100);
+        Assert.Equal(suggestion.Id, roll.SuggestionId);
+        Assert.Equal(_playerId, roll.AuthorId);
+        Assert.Equal("1/1d6", roll.Expression);
+
+        var after = (await _actors.GetForUserAsync(_investigatorId, _keeperId))!.Value.Actor.Stats.San;
+        Assert.Equal(before - (roll.SanLossApplied ?? 0), after);
+        Assert.InRange(roll.SanLossApplied ?? 0, 0, 6); // успех — не более 1, провал — не более 1d6
+
+        // Предложение завершено — повторный бросок невозможен.
+        var (_, secondError) = await _rolls.ExecuteSuggestionAsync(suggestion.Id, _playerId, 0);
+        Assert.Equal("suggestion_not_active", secondError);
+
+        // Vitals-событие журнала согласовано с потерей.
+        var vitals = await _rolls.ListJournalAsync(_campaignId, _keeperId, _investigatorId, "vitals", null, 50);
+        var entry = vitals.FirstOrDefault(e => e.Vitals is not null && e.Vitals.SanLoss is not null);
+        Assert.NotNull(entry);
+        Assert.Equal(before, entry!.Vitals!.Before.San);
+        Assert.Equal(after, entry.Vitals.After.San);
+        Assert.Equal(roll.SanLossApplied, entry.Vitals.SanLoss);
+    }
+
     // ── Урон (ТЗ п. 2.3) ──
 
     [Fact]

@@ -15,6 +15,18 @@ public enum RollSuggestionStatus
     Cancelled = 3
 }
 
+/// <summary>Вид предложения (ТЗ п. 4.5–4.6): обычная проверка или проверка Рассудка.</summary>
+public enum RollSuggestionKind
+{
+    /// <summary>Проверка навыка/характеристики: d100 против значения, сложность и модификаторы.</summary>
+    Check = 1,
+
+    /// <summary>Проверка Рассудка (глава 8): d100 против текущего РАС, потери «успех/провал»,
+    /// ИНТ-проверка при тяжёлой потере, временное/неизлечимое безумие. Бонус-кубы и Удача
+    /// к проверкам Рассудка не применяются.</summary>
+    Sanity = 2
+}
+
 /// <summary>
 /// Предложение броска (ТЗ п. 4.6): Хранитель задаёт условия (актор, навык/характеристика,
 /// сложность, модификаторы, причина, публичность, срок), у игрока появляется карточка с
@@ -39,8 +51,17 @@ public sealed class RollSuggestion
 
     public User? TargetUser { get; set; }
 
-    /// <summary>Ключ цели: «skill:Слуш», «char:Pow», «derived:Dodge».</summary>
+    /// <summary>Ключ цели: «skill:Слуш», «char:Pow», «derived:Dodge»; для SAN-предложения — «san».</summary>
     public string TargetKey { get; set; } = "";
+
+    /// <summary>Вид предложения: обычная проверка или проверка Рассудка.</summary>
+    public RollSuggestionKind Kind { get; set; } = RollSuggestionKind.Check;
+
+    /// <summary>Потеря РАС при успехе проверки Рассудка («до черты»), например «1» или «0».</summary>
+    public string SuccessLoss { get; set; } = "1";
+
+    /// <summary>Потеря РАС при провале («после черты»), например «1d6»; крах — максимум.</summary>
+    public string FailLoss { get; set; } = "1d6";
 
     /// <summary>Человекочитаемая цель («Слуш», «МОЩ»).</summary>
     public string TargetName { get; set; } = "";

@@ -86,7 +86,8 @@ public sealed record JournalEntryDto(
 /// <summary>Параметры фильтрации журнала (ТЗ п. 2.5: по актору, типу, автору).</summary>
 public sealed record JournalFilterDto(Guid? ActorId, string? Kind, Guid? AuthorId, int Take);
 
-/// <summary>Активное предложение броска — карточка у игрока (ТЗ п. 4.6).</summary>
+/// <summary>Активное предложение броска — карточка у игрока (ТЗ п. 4.6). Kind = "Sanity"
+/// — SAN-предложение: без сложности/модификаторов, потери «успех/провал» из сценария.</summary>
 public sealed record SuggestionDto(
     Guid Id,
     Guid CampaignId,
@@ -97,9 +98,12 @@ public sealed record SuggestionDto(
     string? TargetUserName,
     string TargetName,
     int TargetValue,
+    string Kind,
     string Difficulty,
     int BonusDice,
     int PenaltyDice,
+    string SuccessLoss,
+    string FailLoss,
     string? Reason,
     bool Hidden,
     string Status,
@@ -107,6 +111,8 @@ public sealed record SuggestionDto(
     DateTimeOffset CreatedAt,
     Guid? RollId);
 
+/// <summary>Создание предложения (ТЗ п. 4.6). TargetKey "san" — SAN-предложение:
+/// SuccessLoss/FailLoss — выражения потери «1/1d6»; сложность и модификаторы игнорируются.</summary>
 public sealed record CreateSuggestionRequest(
     Guid ActorId,
     string TargetKey,
@@ -116,7 +122,9 @@ public sealed record CreateSuggestionRequest(
     Guid? TargetUserId,
     string? Reason,
     bool Hidden,
-    int? ExpiresInMinutes);
+    int? ExpiresInMinutes,
+    string? SuccessLoss = null,
+    string? FailLoss = null);
 
 public sealed record UpdateSuggestionRequest(
     string? TargetKey,
@@ -189,6 +197,7 @@ public sealed record RollOutcomeDto(
 
 public sealed record SanOutcomeDto(
     Guid RollId,
+    int RolledValue,
     int? SanLoss,
     string? Outcome,
     string? SuccessLevel);

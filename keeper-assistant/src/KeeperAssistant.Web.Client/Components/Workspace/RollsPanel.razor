@@ -38,17 +38,32 @@
                 <div class="suggestion-card @(_executingSuggestionId == suggestion.Id ? "busy" : "")">
                     <div class="suggestion-headline">
                         <strong>@suggestion.ActorName</strong>
-                        <span class="chip">@suggestion.TargetName @suggestion.TargetValue%</span>
+                        @if (suggestion.Kind == "Sanity")
+                        {
+                            <span class="chip">@suggestion.TargetName @suggestion.TargetValue · проверка Рассудка</span>
+                        }
+                        else
+                        {
+                            <span class="chip">@suggestion.TargetName @suggestion.TargetValue%</span>
+                        }
                     </div>
                     <div class="suggestion-mods">
-                        <span class="chip">сложность: @Display.Difficulty(suggestion.Difficulty)</span>
-                        @if (suggestion.BonusDice > 0)
+                        @if (suggestion.Kind != "Sanity")
                         {
-                            <span class="chip chip-ok">+@suggestion.BonusDice бонус.</span>
+                            <span class="chip">сложность: @Display.Difficulty(suggestion.Difficulty)</span>
+                            @if (suggestion.BonusDice > 0)
+                            {
+                                <span class="chip chip-ok">+@suggestion.BonusDice бонус.</span>
+                            }
+                            @if (suggestion.PenaltyDice > 0)
+                            {
+                                <span class="chip chip-danger">+@suggestion.PenaltyDice штраф.</span>
+                            }
                         }
-                        @if (suggestion.PenaltyDice > 0)
+                        else
                         {
-                            <span class="chip chip-danger">+@suggestion.PenaltyDice штраф.</span>
+                            @* Глава 8: потери известны заранее; Удача и модификаторы не применяются *@
+                            <span class="chip chip-danger" title="Потеря РАС: успех / провал">потеря @suggestion.SuccessLoss/@suggestion.FailLoss</span>
                         }
                         @if (suggestion.Hidden)
                         {
@@ -74,7 +89,7 @@
                     }
                     else
                     {
-                        @if (Campaign.Options.LuckEnabled)
+                        @if (Campaign.Options.LuckEnabled && suggestion.Kind != "Sanity")
                         {
                             <label class="suggestion-luck">
                                 Готов потратить Удачи

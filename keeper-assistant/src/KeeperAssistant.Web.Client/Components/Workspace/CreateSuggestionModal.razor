@@ -1,6 +1,6 @@
-@* Мастер создания предложения броска (ТЗ п. 2.6, 4.6): актор, навык/характеристика,
-   сложность, бонусные/штрафные кубы, адресат («кто первый»), причина, скрытость, срок.
-   Значение цели фиксируется сервером на момент создания. *@
+@* Мастер создания предложения броска (ТЗ п. 2.6, 4.6): актор, навык/характеристика или
+   проверка Рассудка (глава 8: без сложности и модификаторов, потери «успех/провал»),
+   адресат («кто первый»), причина, скрытость, срок. Значение цели фиксируется сервером. *@
 @inject ApiClient Api
 @inject CampaignRealtimeService Realtime
 
@@ -26,33 +26,51 @@
         {
             <label>
                 Что проверять
-                <select @bind="_targetKey">
+                <select @bind="_targetKey" @bind:after="TargetChanged">
                     @foreach (var (key, name, value) in _targets)
                     {
-                        <option value="@key">@name — @value%</option>
+                        <option value="@key">@(key == "san" ? $"{name} — {value}" : $"{name} — {value}%")</option>
                     }
                 </select>
             </label>
         }
 
-        <div class="inline-fields">
-            <label>
-                Сложность
-                <select @bind="_difficulty">
-                    <option value="Regular">обычная</option>
-                    <option value="Hard">трудная</option>
-                    <option value="Extreme">чрезвычайная</option>
-                </select>
-            </label>
-            <label>
-                Бонус-кубы
-                <input type="number" min="0" max="10" @bind="_bonusDice" />
-            </label>
-            <label>
-                Штраф-кубы
-                <input type="number" min="0" max="10" @bind="_penaltyDice" />
-            </label>
-        </div>
+        @if (IsSanTarget)
+        {
+            @* Глава 8: потери фиксирует Хранитель; кости и сложность к проверке Рассудка не применяются *@
+            <div class="inline-fields">
+                <label>
+                    Потеря при успехе
+                    <input @bind="_successLoss" maxlength="64" placeholder="1" />
+                </label>
+                <label>
+                    Потеря при провале
+                    <input @bind="_failLoss" maxlength="64" placeholder="1d6" />
+                </label>
+            </div>
+            <p class="section-note">Формат как в сценариях: «1/1d6», «0/1d4». Крах — максимум потери. Кнопки сложности и модификаторов к проверке Рассудка не применяются.</p>
+        }
+        else
+        {
+            <div class="inline-fields">
+                <label>
+                    Сложность
+                    <select @bind="_difficulty">
+                        <option value="Regular">обычная</option>
+                        <option value="Hard">трудная</option>
+                        <option value="Extreme">чрезвычайная</option>
+                    </select>
+                </label>
+                <label>
+                    Бонус-кубы
+                    <input type="number" min="0" max="10" @bind="_bonusDice" />
+                </label>
+                <label>
+                    Штраф-кубы
+                    <input type="number" min="0" max="10" @bind="_penaltyDice" />
+                </label>
+            </div>
+        }
 
         <label>
             Адресат
@@ -113,6 +131,8 @@
     private string _difficulty = "Regular";
     private int _bonusDice;
     private int _penaltyDice;
+    private string _successLoss = "1";
+    private string _failLoss = "1d6";
     private string _targetUserId = "";
     private string _reason = "";
     private bool _hidden;
@@ -120,6 +140,18 @@
     private List<(string Key, string Name, int Value)> _targets = [];
     private string? _error;
     private bool _creating;
+
+    /// <summary>Выбрана проверка Рассудка — поля сложности/кубов скрыты (глава 8).</summary>
+    private bool IsSanTarget => _targetKey.Equals("san", StringComparison.OrdinalIgnoreCase);
+
+    private void TargetChanged()
+    {
+        if (IsSanTarget)
+        {
+            _successLoss = "1";
+            _failLoss = "1d6";
+        }
+    }
 
     private async Task LoadTargetsAsync()
     {
@@ -130,6 +162,13 @@
         try
         {
             var detail = await Api.GetActorAsync(actorId);
+
+            // Проверка Рассудка (глава 8): у сыщиков и NPC с отслеживаемым РАС.
+            if (detail.Type != "Monster" && detail.Stats.San > 0)
+            {
+                _targets.Add(("san", "Проверка РАС", detail.Stats.San));
+            }
+
             _targets.Add(("derived:Dodge", "Уклонение", detail.Derived.Dodge));
             foreach (var skill in detail.Skills)
             {
@@ -172,13 +211,15 @@
             await Api.CreateSuggestionAsync(CampaignId, new CreateSuggestionRequest(
                 _actorId!.Value,
                 _targetKey,
-                _difficulty,
-                _bonusDice,
-                _penaltyDice,
+                IsSanTarget ? "Regular" : _difficulty,
+                IsSanTarget ? 0 : _bonusDice,
+                IsSanTarget ? 0 : _penaltyDice,
                 Guid.TryParse(_targetUserId, out var targetUser) ? targetUser : null,
                 string.IsNullOrWhiteSpace(_reason) ? null : _reason,
                 _hidden,
-                _expiresInMinutes > 0 ? _expiresInMinutes : null));
+                _expiresInMinutes > 0 ? _expiresInMinutes : null,
+                IsSanTarget ? _successLoss : null,
+                IsSanTarget ? _failLoss : null));
 
             await Created.InvokeAsync();
         }

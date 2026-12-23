@@ -296,7 +296,8 @@ Domain:        Dice/{IRandomSource, RollFormula}, Rules/CheckRules (чистые
                Entities/{DiceRoll, RollSuggestion, JournalEvent}, Enums/RollEnums
 Infrastructure: Persistence/Configurations/{DiceRoll, RollSuggestion, JournalEvent}Configuration,
                Services/RollService (движок + права + журнал, строит DTO Contracts),
-               миграция Phase2Rolls (dice_rolls, roll_suggestions, journal_events)
+               миграции Phase2Rolls (dice_rolls, roll_suggestions, journal_events)
+               и Phase2SanSuggestions (kind, success_loss, fail_loss у roll_suggestions)
 Contracts:     RollDtos (RollDto, JournalEntryDto, SuggestionDto, запросы всех видов бросков,
                компактные ответы RollOutcomeDto… для тостов и офлайн-очереди)
 Web:           Endpoints/RollEndpoints (/rolls/*, /suggestions/*, /journal/*),
@@ -320,6 +321,14 @@ Infrastructure ссылается на Contracts (Contracts по-прежнем�
 за своего сыщика, самостоятельные броски — только привязанный игрок при включённой
 настройке, наблюдатель — ничего. Скрытые броски чистятся в ToRollDto: чужим уходит
 запись без чисел, но с причиной — «текстовое описание» из ТЗ п. 4.5.
+
+SAN-проверка идёт по двум путям через одно ядро `PerformSanityAsync` (глава 8):
+прямой SAN-бросок Хранителя (кнопка 🎲 у РАС в листе открывает модалку с
+предвыбранным актором) и SAN-предложение игроку — `roll_suggestions.kind = "Sanity"`
+с зафиксированными потерями `success_loss`/`fail_loss`. Условия задаёт Хранитель,
+кость бросает игрок («Хранитель задаёт условия, игрок исполняет», ТЗ п. 4.6);
+сложность и модификаторы у SAN-предложения принудительно сброшены, Удача не
+применяется — правило главы 8 проверяется на сервере, а не только в интерфейсе.
 
 ## 19. Журнал как событийная лента
 

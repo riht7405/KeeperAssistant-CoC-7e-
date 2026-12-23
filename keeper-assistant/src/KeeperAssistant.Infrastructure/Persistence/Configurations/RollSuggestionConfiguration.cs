@@ -22,6 +22,13 @@ public sealed class RollSuggestionConfiguration : IEntityTypeConfiguration<RollS
 
         builder.Property(s => s.Difficulty).HasConversion<string>().HasMaxLength(12);
 
+        // Вид предложения (обычная проверка / проверка Рассудка) и потери «успех/провал».
+        builder.Property(s => s.Kind).HasConversion<string>().HasMaxLength(12);
+
+        builder.Property(s => s.SuccessLoss).HasMaxLength(64);
+
+        builder.Property(s => s.FailLoss).HasMaxLength(64);
+
         builder.HasOne(s => s.Campaign)
             .WithMany()
             .HasForeignKey(s => s.CampaignId)

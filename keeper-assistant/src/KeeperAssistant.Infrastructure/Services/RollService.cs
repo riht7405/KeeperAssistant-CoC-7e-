@@ -12,7 +12,8 @@ using Microsoft.Extensions.Logging;
 
 namespace KeeperAssistant.Infrastructure.Services;
 
-/// <summary>Вход создания предложения броска (ТЗ п. 4.6).</summary>
+/// <summary>Вход создания предложения броска (ТЗ п. 4.6). Для SAN-предложения (TargetKey «san»)
+/// SuccessLoss/FailLoss — выражения потери «успех/провал» вида «1» / «1d6» (глава 8).</summary>
 public sealed record CreateSuggestionInput(
     Guid ActorId,
     string TargetKey,
@@ -22,7 +23,9 @@ public sealed record CreateSuggestionInput(
     Guid? TargetUserId,
     string? Reason,
     bool Hidden,
-    int? ExpiresInMinutes);
+    int? ExpiresInMinutes,
+    string? SuccessLoss = null,
+    string? FailLoss = null);
 
 /// <summary>Вход изменения условий предложения до нажатия «Бросить» (ТЗ п. 4.6).</summary>
 public sealed record UpdateSuggestionInput(
@@ -165,8 +168,23 @@ public sealed class RollService(
     public async Task<(RollSuggestion? Suggestion, string? ErrorCode)> CreateSuggestionAsync(
         Guid campaignId, Guid byUserId, CreateSuggestionInput input)
     {
+        var isSanity = input.TargetKey.Trim().Equals("san", StringComparison.OrdinalIgnoreCase);
+
         if (!ValidateDice(input.BonusDice, input.PenaltyDice)) return (null, "invalid_dice");
         if (!TryParseDifficulty(input.Difficulty, out var difficulty)) return (null, "invalid_difficulty");
+
+        // Глава 8: к проверкам Рассудка сложность и бонус-/штраф-кубы не применяются.
+        if (isSanity) difficulty = Difficulty.Regular;
+
+        RollFormula? successLossFormula = null;
+        RollFormula? failLossFormula = null;
+        if (isSanity)
+        {
+            successLossFormula = RollFormula.Parse(string.IsNullOrWhiteSpace(input.SuccessLoss) ? "1" : input.SuccessLoss);
+            failLossFormula = RollFormula.Parse(string.IsNullOrWhiteSpace(input.FailLoss) ? "1d6" : input.FailLoss);
+            if (successLossFormula is null || failLossFormula is null) return (null, "invalid_expression");
+            if ((failLossFormula.MaxValue() ?? 0) <= 0) return (null, "invalid_expression");
+        }
 
         await using var db = await dbFactory.CreateDbContextAsync();
 
@@ -175,8 +193,18 @@ public sealed class RollService(
         var actor = await db.Actors.FirstOrDefaultAsync(a => a.Id == input.ActorId && a.CampaignId == campaignId);
         if (actor is null) return (null, "not_found");
 
-        var target = ResolveTarget(actor, input.TargetKey);
-        if (target is null) return (null, "invalid_target");
+        // SAN-предложение: цель — текущий рассудок; у чудовищ и при РАС 0 проверки нет.
+        (string Name, int Value)? target;
+        if (isSanity)
+        {
+            if (actor.Type == ActorType.Monster || actor.Stats.San <= 0) return (null, "san_not_tracked");
+            target = ("РАС", actor.Stats.San);
+        }
+        else
+        {
+            target = ResolveTarget(actor, input.TargetKey);
+            if (target is null) return (null, "invalid_target");
+        }
 
         if (input.TargetUserId is { } targetUser &&
             !await db.CampaignMembers.AnyAsync(m => m.CampaignId == campaignId && m.UserId == targetUser))
@@ -189,12 +217,15 @@ public sealed class RollService(
             CampaignId = campaignId,
             ActorId = actor.Id,
             TargetUserId = input.TargetUserId,
-            TargetKey = input.TargetKey.Trim(),
+            TargetKey = isSanity ? "san" : input.TargetKey.Trim(),
+            Kind = isSanity ? RollSuggestionKind.Sanity : RollSuggestionKind.Check,
+            SuccessLoss = successLossFormula?.Source ?? "1",
+            FailLoss = failLossFormula?.Source ?? "1d6",
             TargetName = target.Value.Name,
             TargetValue = target.Value.Value,
             Difficulty = difficulty,
-            BonusDice = input.BonusDice,
-            PenaltyDice = input.PenaltyDice,
+            BonusDice = isSanity ? 0 : input.BonusDice,
+            PenaltyDice = isSanity ? 0 : input.PenaltyDice,
             Reason = ClipOrNull(input.Reason, 512),
             Hidden = input.Hidden,
             CreatedById = byUserId,
@@ -372,6 +403,34 @@ public sealed class RollService(
             var allowed = suggestion.TargetUserId == byUserId ||
                           (suggestion.TargetUserId is null && actor.PlayerId == byUserId);
             if (!allowed) return (null, "forbidden");
+        }
+
+        // SAN-предложение (ТЗ п. 4.5–4.6, глава 8): Хранитель задал потери, игрок бросает —
+        // сервер выполняет полную механику: d100 против РАС, потеря, ИНТ-проверка, безумие.
+        // Удача к проверкам Рассудка не применяется, поэтому ветка до логики lucky-кубов.
+        if (suggestion.Kind == RollSuggestionKind.Sanity)
+        {
+            var successLoss = RollFormula.Parse(suggestion.SuccessLoss);
+            var failLoss = RollFormula.Parse(suggestion.FailLoss);
+            if (successLoss is null || failLoss is null) return (null, "invalid_expression");
+
+            var (sanRoll, sanError) = await PerformSanityAsync(
+                db, suggestion.CampaignId, byUserId, actor, successLoss, failLoss,
+                suggestion.Reason, suggestion.Id);
+            if (sanError is not null) return (null, sanError);
+
+            suggestion.Status = RollSuggestionStatus.Completed;
+            suggestion.RollId = sanRoll!.Id;
+            suggestion.ResolvedAt = DateTimeOffset.UtcNow;
+
+            await db.SaveChangesAsync();
+
+            logger.LogInformation("SAN-предложение {SuggestionId} исполнено броском {RollId} ({Level})",
+                suggestion.Id, sanRoll.Id, sanRoll.SuccessLevelValue);
+            await broadcaster.ActorChangedAsync(suggestion.CampaignId, actor.Id, ActorChangeKind.Updated);
+            await broadcaster.RollsChangedAsync(suggestion.CampaignId);
+            await broadcaster.SuggestionsChangedAsync(suggestion.CampaignId);
+            return (sanRoll, null);
         }
 
         luckToSpend = Math.Max(0, luckToSpend);
@@ -560,8 +619,8 @@ public sealed class RollService(
         return (roll, null);
     }
 
-    /// <summary>Проверка Рассудка (ТЗ п. 2.3, 4.5): потеря «1/1d6», ИНТ-проверка при тяжёлой
-    /// потере, временное безумие; списание РАС с событием журнала, пригодным для отката.</summary>
+    /// <summary>Проверка Рассудка Хранителем (ТЗ п. 2.3, 4.5): потеря «1/1d6», ИНТ-проверка
+    /// при тяжёлой потере, временное безумие; списание РАС с событием журнала для отката.</summary>
     public async Task<(DiceRoll? Roll, string? ErrorCode)> RollSanityAsync(
         Guid campaignId, Guid byUserId, Guid actorId, string successLoss, string failLoss, string? reason)
     {
@@ -570,11 +629,34 @@ public sealed class RollService(
 
         var actor = await db.Actors.FirstOrDefaultAsync(a => a.Id == actorId && a.CampaignId == campaignId);
         if (actor is null) return (null, "not_found");
-        if (actor.Type == ActorType.Monster || actor.Stats.San <= 0) return (null, "san_not_tracked");
 
         var successFormula = RollFormula.Parse(successLoss);
         var failFormula = RollFormula.Parse(failLoss);
         if (successFormula is null || failFormula is null) return (null, "invalid_expression");
+
+        var (roll, error) = await PerformSanityAsync(
+            db, campaignId, byUserId, actor, successFormula, failFormula, reason, suggestionId: null);
+        if (error is not null) return (null, error);
+
+        await db.SaveChangesAsync();
+
+        logger.LogInformation("Проверка РАС актора {ActorId}: {Level}, потеря {Loss}, исход {Outcome}",
+            actorId, roll!.SuccessLevelValue, roll.SanLossApplied, roll.SanOutcomeValue);
+        await broadcaster.ActorChangedAsync(campaignId, actor.Id, ActorChangeKind.Updated);
+        await broadcaster.RollsChangedAsync(campaignId);
+        return (roll, null);
+    }
+
+    /// <summary>Ядро проверки Рассудка (глава 8), общее для прямого SAN-броска Хранителя и
+    /// SAN-предложения игроку: d100 против текущего РАС без модификаторов; потеря по уровню
+    /// (крах — максимум); ИНТ-проверка при потере ≥ 5 — временное безумие (1d10 часов);
+    /// РАС до нуля — неизлечимое безумие. Добавляет бросок, ИНТ-бросок и vitals-событие
+    /// в контекст (без SaveChanges); проверку отслеживания РАС выполняет вызывающий код.</summary>
+    private async Task<(DiceRoll? Roll, string? ErrorCode)> PerformSanityAsync(
+        AppDbContext db, Guid campaignId, Guid authorId, Actor actor,
+        RollFormula successFormula, RollFormula failFormula, string? reason, Guid? suggestionId)
+    {
+        if (actor.Type == ActorType.Monster || actor.Stats.San <= 0) return (null, "san_not_tracked");
 
         // Книга Хранителя, глава 8: бонусные и штрафные кости к проверкам Рассудка не применяются.
         var (sanRoll, level) = CheckRules.RollSanity(SystemRandomSource.Shared, actor.Stats.San);
@@ -619,11 +701,12 @@ public sealed class RollService(
         var roll = new DiceRoll
         {
             CampaignId = campaignId,
-            AuthorId = byUserId,
+            AuthorId = authorId,
             ActorId = actor.Id,
             ActorName = actor.Name,
             Kind = RollKind.San,
             TargetName = "РАС",
+            // Значение фиксируется до списания: в журнале видно, против чего бросали.
             TargetValue = actor.Stats.San + loss,
             RolledValue = sanRoll.Value,
             BreakdownJson = JsonSerializer.Serialize(
@@ -632,19 +715,20 @@ public sealed class RollService(
             Expression = $"{successFormula.Source}/{failFormula.Source}",
             SanLossApplied = loss,
             SanOutcomeValue = outcome,
+            SuggestionId = suggestionId,
             Hidden = false,
             Reason = ClipOrNull(reason, 512)
         };
 
         db.DiceRolls.Add(roll);
-        db.JournalEvents.Add(JournalEventForRoll(campaignId, byUserId, roll));
+        db.JournalEvents.Add(JournalEventForRoll(campaignId, authorId, roll));
 
         if (outcome == SanOutcome.TemporaryInsanity)
         {
             var intRoll = new DiceRoll
             {
                 CampaignId = campaignId,
-                AuthorId = byUserId,
+                AuthorId = authorId,
                 ActorId = actor.Id,
                 ActorName = actor.Name,
                 Kind = RollKind.Characteristic,
@@ -655,7 +739,7 @@ public sealed class RollService(
                 Reason = "Проверка на временное безумие (потеря ≥ 5 РАС)"
             };
             db.DiceRolls.Add(intRoll);
-            db.JournalEvents.Add(JournalEventForRoll(campaignId, byUserId, intRoll));
+            db.JournalEvents.Add(JournalEventForRoll(campaignId, authorId, intRoll));
             intRollId = intRoll.Id;
         }
 
@@ -665,7 +749,7 @@ public sealed class RollService(
             Kind = JournalEvent.KindVitals,
             ActorId = actor.Id,
             RollId = roll.Id,
-            AuthorId = byUserId,
+            AuthorId = authorId,
             PayloadJson = JsonSerializer.Serialize(new VitalsPayload(
                 actor.Id, actor.Name, "san",
                 Before: before, After: after,
@@ -675,13 +759,7 @@ public sealed class RollService(
                 RestoredEventId: null), PayloadJson)
         });
 
-        await db.SaveChangesAsync();
-
-        logger.LogInformation("Проверка РАС актора {ActorId}: {Level}, потеря {Loss}, исход {Outcome}",
-            actorId, level, loss, outcome);
-        await broadcaster.ActorChangedAsync(campaignId, actor.Id, ActorChangeKind.Updated);
-        await broadcaster.RollsChangedAsync(campaignId);
-        return (roll, null);
+        return ((DiceRoll?)roll, null);
     }
 
     /// <summary>Бросок урона (ТЗ п. 2.3, 4.5): формула с токеном БкУ, броня, применение к цели.</summary>

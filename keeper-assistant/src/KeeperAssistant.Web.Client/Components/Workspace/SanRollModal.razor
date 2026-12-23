@@ -42,10 +42,10 @@
         @if (_result is not null)
         {
             <div class="roll-result-note">
-                Бросок: <strong>@_result?.SuccessLevel</strong>
+                Бросок: <strong>@_result?.RolledValue → @Display.SuccessLevel(_result?.SuccessLevel)</strong>
                 @if (_result?.SanLoss is { } loss)
                 {
-                    <span>потеря @loss РАС.</span>
+                    <span>, потеря @loss РАС.</span>
                 }
                 @if (_result?.Outcome is { } outcome && outcome != "None")
                 {
@@ -73,6 +73,9 @@
 
     [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
 
+    /// <summary>Актор, чей лист открыт рядом (кнопка у РАС в vitals): предвыбор вместо списка.</summary>
+    [Parameter] public Guid? PreselectedActorId { get; set; }
+
     [Parameter] public EventCallback Completed { get; set; }
 
     [Parameter] public EventCallback Cancelled { get; set; }
@@ -84,6 +87,8 @@
     private SanOutcomeDto? _result;
     private string? _error;
     private bool _rolling;
+
+    protected override void OnInitialized() => _actorId = PreselectedActorId;
 
     private async Task RollAsync()
     {
