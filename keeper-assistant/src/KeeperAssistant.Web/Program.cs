@@ -89,6 +89,9 @@ builder.Services.AddScoped<InviteService>();
 builder.Services.AddScoped<ActorService>();
 // Фаза 2: движок бросков 7e, предложения бросков, журнал с откатом vitals (ТЗ п. 4.5–4.7).
 builder.Services.AddScoped<RollService>();
+// Фаза 3: бесконечный холст (ТЗ п. 4.3) и локальное хранилище его изображений.
+builder.Services.AddScoped<CanvasService>();
+builder.Services.AddSingleton<ICanvasFileStore>(new CanvasFileStore(KeeperPaths.ResolveDataDirectory(builder.Configuration)));
 // Локальное хранилище портретов (ТЗ п. 9 «Файлы»): data/uploads/actors в каталоге данных.
 builder.Services.AddSingleton<IActorFileStore>(new ActorFileStore(KeeperPaths.ResolveDataDirectory(builder.Configuration)));
 // Реальное время: слой данных уведомляет через интерфейс, хаб рассылает группе кампании.
@@ -155,6 +158,7 @@ app.MapAccountEndpoints();
 app.MapApiEndpoints();
 app.MapActorEndpoints();
 app.MapRollEndpoints();
+app.MapCanvasEndpoints();
 app.MapHub<StatusHub>("/hubs/status");
 app.MapHub<CampaignHub>("/hubs/campaign");
 app.MapRazorComponents<App>()

@@ -1,0 +1,1252 @@
+@* Бесконечный холст кампании (ТЗ п. 4.3, Фаза 3): панель инструментов, поверхность
+   Konva.js (JSInterop — решение №2 Architecture Review), контекстное меню, курсоры
+   участников, мини-карта, импорт/экспорт. Blazor хранит только метаданные и ходит
+   в API; pointer-механика и отрисовка — в wwwroot/js/canvas.js (60 FPS на 500 объектах). *@
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components
+@using Microsoft.JSInterop
+@inject ApiClient Api
+@inject WorkspaceUiState Ui
+@inject CampaignRealtimeService Realtime
+@inject IJSRuntime Js
+@implements IDisposable
+
+<div class="canvas-surface">
+    @* ── Инструменты: горизонтальная плавающая «карточка» сверху по центру (референсы —
+       FigJam/Miro). Горячие клавиши работают в любой раскладке (обработка по e.code). *@
+    <div class="cv-tools">
+        <button class="cbtn tip-b @(IsTool("select") ? "active" : "")" data-tip="Выбор и перемещение · V" @onclick='() => SetTool("select")'>@Icon("select")</button>
+        <button class="cbtn tip-b @(IsTool("hand") ? "active" : "")" data-tip="Панорамирование · H или пробел" @onclick='() => SetTool("hand")'>@Icon("hand")</button>
+        @if (CanCreateContent)
+        {
+            <span class="cbtn-sep"></span>
+            <button class="cbtn tip-b @(IsTool("note") ? "active" : "")" data-tip="Заметка · N (двойной клик по холсту)" @onclick='() => SetTool("note")'>@Icon("note")</button>
+            <button class="cbtn tip-b @(IsTool("text") ? "active" : "")" data-tip="Текстовая метка · T" @onclick='() => SetTool("text")'>@Icon("text")</button>
+            <button class="cbtn tip-b" data-tip="Изображение: файл, drag-n-drop или Ctrl+V" @onclick="PickImage">@Icon("image")</button>
+            <button class="cbtn tip-b @(IsTool("token") ? "active" : "")" data-tip="Токен актора · P — двойной клик откроет карточку" @onclick='() => SetTool("token")'>@Icon("token")</button>
+            <span class="cbtn-sep"></span>
+            <button class="cbtn tip-b @(IsTool("shape-rect") ? "active" : "")" data-tip="Прямоугольник · R" @onclick='() => SetTool("shape-rect")'>@Icon("rect")</button>
+            <button class="cbtn tip-b @(IsTool("shape-circle") ? "active" : "")" data-tip="Круг · O" @onclick='() => SetTool("shape-circle")'>@Icon("circle")</button>
+            <button class="cbtn tip-b @(IsTool("shape-line") ? "active" : "")" data-tip="Линия · L" @onclick='() => SetTool("shape-line")'>@Icon("line")</button>
+            <button class="cbtn tip-b @(IsTool("shape-arrow") ? "active" : "")" data-tip="Стрелка · A" @onclick='() => SetTool("shape-arrow")'>@Icon("arrow")</button>
+            <button class="cbtn tip-b @(IsTool("connect") ? "active" : "")" data-tip="Связь · C — клик по источнику, затем по приёмнику" @onclick="StartConnect">@Icon("connect")</button>
+            <span class="cbtn-sep"></span>
+            <button class="cbtn tip-b @(IsTool("eraser") ? "active" : "")" data-tip="Ластик · E — клик по объекту удаляет его" @onclick='() => SetTool("eraser")'>@Icon("eraser")</button>
+        }
+        <span class="cbtn-sep"></span>
+        <button class="cbtn tip-b" data-tip="Отменить · Ctrl+Z" @onclick="Undo">@Icon("undo")</button>
+        <button class="cbtn tip-b" data-tip="Повторить · Ctrl+Y" @onclick="Redo">@Icon("redo")</button>
+    </div>
+
+    @* Служебные переключатели доски — карточка справа сверху *@
+    <div class="cv-utility">
+        @if (CanManage)
+        {
+            <button class="cbtn tip-b @(_gridVisible ? "active" : "")" data-tip="Сетка · G" @onclick="ToggleGrid">@Icon("grid")</button>
+        }
+        <button class="cbtn tip-b @(_minimap ? "active" : "")" data-tip="Мини-карта · M" @onclick="ToggleMinimap">@Icon("map")</button>
+        @if (CanManage)
+        {
+            <span class="cbtn-sep"></span>
+            <button class="cbtn tip-b" data-tip="Импорт холста из JSON (замена доски)" @onclick="PickImport">@Icon("upload")</button>
+            <button class="cbtn tip-b" data-tip="Экспорт холста в JSON (бэкап)" @onclick="ExportJsonAsync">@Icon("braces")</button>
+            <button class="cbtn tip-b" data-tip="Экспорт холста в PNG" @onclick="ExportPngAsync">@Icon("camera")</button>
+        }
+    </div>
+
+    @* Масштаб: карточка справа снизу, процент обновляет движок (OnZoom) *@
+    <div class="cv-zoom">
+        <button class="cbtn tip-b" data-tip="Уменьшить" @onclick="ZoomOut">@Icon("minus")</button>
+        <button class="cv-zoom-pct tip-b" data-tip="Исходный масштаб" @onclick="ResetZoom">@(_zoomPct)<span>%</span></button>
+        <button class="cbtn tip-b" data-tip="Увеличить" @onclick="ZoomIn">@Icon("plus")</button>
+        <span class="cbtn-sep"></span>
+        <button class="cbtn tip-b" data-tip="Показать всё" @onclick="FitAll">@Icon("fit")</button>
+    </div>
+
+    <div class="canvas-host" id="@_canvasId"></div>
+
+    @* Подсказка на пустой доске: движок сообщает переход 0 ↔ N объектов (OnBoardEmpty) *@
+    @if (_boardEmpty == true && _error is null)
+    {
+        <div class="canvas-empty">
+            <span class="canvas-empty-icon">@Icon("note")</span>
+            <span class="canvas-empty-title">Холст пуст</span>
+            @if (CanCreateContent)
+            {
+                <span class="canvas-empty-text">
+                    Дважды щёлкните по холсту — появится заметка,<br />
+                    перетащите изображение или выберите инструмент сверху.
+                </span>
+                <span class="canvas-empty-keys"><kbd>V</kbd> выбор · <kbd>N</kbd> заметка · <kbd>P</kbd> токен · <kbd>Space</kbd> — панорама</span>
+            }
+            else
+            {
+                <span class="canvas-empty-text">
+                    Для вас пока ничего не размещено — Хранитель подготовит материалы к игре.
+                </span>
+            }
+        </div>
+    }
+
+    @if (_error is not null)
+    {
+        <div class="canvas-error">@_error</div>
+    }
+
+    @if (_busyHint is not null)
+    {
+        <div class="canvas-busy">@_busyHint</div>
+    }
+
+    @if (_toast is not null)
+    {
+        <div class="canvas-toast">@_toast</div>
+    }
+
+    @* Контекстное меню объекта (ТЗ п. 4.3: удалить, дублировать, заблокировать,
+       «показать игрокам» / «скрыть») *@
+    @if (_menu is not null)
+    {
+        <div class="canvas-menu-overlay" @onclick="CloseMenu" @oncontextmenu:preventDefault @oncontextmenu="CloseMenu"></div>
+        <div class="canvas-menu" style="@MenuStyle">
+            @if (_menu.Ids.Count == 0)
+            {
+                <button class="canvas-menu-item" @onclick="PasteFromMenu">@Icon("paste")<span>Вставить</span><kbd>Ctrl+V</kbd></button>
+                <button class="canvas-menu-item" @onclick="UndoFromMenu">@Icon("undo")<span>Отменить</span><kbd>Ctrl+Z</kbd></button>
+                <button class="canvas-menu-item" @onclick="SelectAllFromMenu">@Icon("select")<span>Выбрать всё</span><kbd>Ctrl+A</kbd></button>
+                <span class="cbtn-sep menu-sep"></span>
+                <button class="canvas-menu-item" @onclick="CloseMenu">@Icon("undo")<span>Закрыть</span><kbd>Esc</kbd></button>
+            }
+            else
+            {
+                <div class="canvas-menu-title">@MenuTitle</div>
+                <button class="canvas-menu-item" @onclick="CopyFromMenu">@Icon("copy")<span>Копировать</span><kbd>Ctrl+C</kbd></button>
+                <button class="canvas-menu-item" @onclick="DuplicateFromMenu">@Icon("duplicate")<span>Дублировать</span><kbd>Ctrl+D</kbd></button>
+                @if (_menu.Info.Any(i => i.Type is "note" or "text" or "handout"))
+                {
+                    <button class="canvas-menu-item" @onclick="EditFromMenu">@Icon("pencil")<span>Редактировать текст</span></button>
+                    <div class="canvas-menu-colors">
+                        @foreach (var color in Palette)
+                        {
+                            <button class="color-dot" style="background:@color" title="Цвет" @onclick='() => ColorFromMenu(color)'></button>
+                        }
+                    </div>
+                    <span class="cbtn-sep menu-sep"></span>
+                }
+                <button class="canvas-menu-item" @onclick="ToFrontFromMenu">@Icon("layer-up")<span>На передний план</span></button>
+                <button class="canvas-menu-item" @onclick="ToBackFromMenu">@Icon("layer-down")<span>На задний план</span></button>
+                @if (CanManage)
+                {
+                    var info = _menu.Info.FirstOrDefault();
+                    <span class="cbtn-sep menu-sep"></span>
+                    <button class="canvas-menu-item" @onclick="ToggleLockFromMenu">
+                        @(info is { Locked: true } ? Icon("unlock") : Icon("lock"))
+                        <span>@(info is { Locked: true } ? "Разблокировать" : "Заблокировать")</span>
+                    </button>
+                    <button class="canvas-menu-item" @onclick="ToggleVisibleFromMenu">
+                        @(info is { Visible: true } ? Icon("eye-off") : Icon("eye"))
+                        <span>@(info is { Visible: true } ? "Скрыть от игроков" : "Показать игрокам")</span>
+                    </button>
+                }
+                <span class="cbtn-sep menu-sep"></span>
+                <button class="canvas-menu-item danger" @onclick="DeleteFromMenu">@Icon("trash")<span>Удалить</span><kbd>Del</kbd></button>
+            }
+        </div>
+    }
+
+    @* Выбор актора для нового токена (ТЗ п. 4.3: токен с привязкой к актору) *@
+    @if (_tokenPicker is not null)
+    {
+        <div class="canvas-menu-overlay" @onclick="CloseTokenPicker"></div>
+        <div class="canvas-menu canvas-token-picker" style="@TokenPickerStyle">
+            <div class="canvas-menu-title">Кого поставить?</div>
+            @if (PickerActors.Count == 0)
+            {
+                <div class="canvas-menu-note">Нет доступных акторов.</div>
+            }
+            else
+            {
+                foreach (var actor in PickerActors)
+                {
+                    <button class="canvas-menu-item" @onclick='() => PlaceTokenAsync(actor)'>
+                        <span class="avatar avatar-sm">@Initials(actor.Name)</span>
+                        <span>@actor.Name</span>
+                        <span class="token-kind">@Display.ActorType(actor.Type)</span>
+                    </button>
+                }
+            }
+            <span class="cbtn-sep menu-sep"></span>
+            <button class="canvas-menu-item" @onclick="CloseTokenPicker">@Icon("undo")<span>Отмена</span><kbd>Esc</kbd></button>
+        </div>
+    }
+
+    <InputFile class="canvas-hidden-input" OnChange="OnImageChosenAsync" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" />
+    <InputFile class="canvas-hidden-input" OnChange="OnImportChosenAsync" accept="application/json,.json" />
+</div>
+
+@code {
+    [Parameter] public Guid CampaignId { get; set; }
+
+    /// <summary>Акторы кампании: источник токенов (ТЗ п. 4.3).</summary>
+    [Parameter] public IReadOnlyList<ActorSummaryDto> Actors { get; set; } = [];
+
+    /// <summary>Текущий пользователь: автор объектов, «свои» токены, курсор.</summary>
+    [Parameter] public Guid CurrentUserId { get; set; }
+
+    [Parameter] public string CurrentUserName { get; set; } = "участник";
+
+    /// <summary>Двойной клик по токену → открыть лист/карточку актора (ТЗ п. 4.3).</summary>
+    [Parameter] public EventCallback<Guid> OpenActorRequested { get; set; }
+
+    private string _canvasId = $"canvas-{Guid.NewGuid():N}";
+    private DotNetObjectReference<CanvasBoard>? _dotnetRef;
+    private bool _initialized;
+    private string? _error;
+
+    private CanvasPermissionsDto? _permissions;
+    private bool _gridVisible = true;
+    private int _gridSize = 40;
+    private bool _minimap;
+    private string _tool = "select";
+    private string? _busyHint;
+    private string? _toast;
+    private int _zoomPct = 100;          // живой индикатор масштаба (обновляет движок, OnZoom)
+    private bool? _boardEmpty;           // null = движок ещё не отчитался — без подсказки
+
+    private MenuState? _menu;
+    private TokenPickerState? _tokenPicker;
+
+    private sealed record MenuState(double X, double Y, double Vw, double Vh, List<Guid> Ids, List<MenuObjectInfo> Info);
+    private sealed record MenuObjectInfo(Guid Id, string Type, string Author, bool Locked, bool Visible);
+    private sealed record TokenPickerState(double WorldX, double WorldY, double ScreenX, double ScreenY, double Vw, double Vh);
+    private sealed record PreviewItem(Guid Id, double X, double Y, double W, double H);
+    private sealed record UploadFile(string Name, string ContentType, string Base64);
+
+    private static readonly string[] Palette = ["#f5e9c8", "#dfe7c8", "#cfe3ef", "#e8dfef", "#f3d9d3", "#e8e2d6"];
+
+    private string ViewKey => $"ka:canvasview:{CampaignId}:{CurrentUserId}";
+
+    private List<ActorSummaryDto> PickerActors =>
+        _permissions?.CanManage == true ? Actors.ToList() : Actors.Where(a => a.IsOwn).ToList();
+
+    private bool CanManage => _permissions?.CanManage == true;
+    private bool CanCreateContent => _permissions?.CanCreateContent == true;
+
+    private bool IsTool(string tool) => _tool == tool;
+
+    // ── Иконки: линейный набор 24×24 в стиле Owlbear Rodeo (stroke = currentColor) ──
+
+    private static readonly Dictionary<string, string> Icons = new()
+    {
+        ["select"] = """<svg viewBox="0 0 24 24"><path d="M5.2 3.2l7.3 17.6 2.3-6.9 6.9-2.3z"/></svg>""",
+        ["hand"] = """<svg viewBox="0 0 24 24"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>""",
+        ["note"] = """<svg viewBox="0 0 24 24"><path d="M4.5 4.5h15v9l-6 6h-9z"/><polyline points="13.5 19.5 13.5 13.5 19.5 13.5"/></svg>""",
+        ["text"] = """<svg viewBox="0 0 24 24"><polyline points="4.5 7 4.5 4.5 19.5 4.5 19.5 7"/><line x1="12" y1="4.5" x2="12" y2="19.5"/><line x1="9" y1="19.5" x2="15" y2="19.5"/></svg>""",
+        ["image"] = """<svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="M20.5 15.5l-4.8-4.8-6.9 6.9"/></svg>""",
+        ["token"] = """<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/></svg>""",
+        ["rect"] = """<svg viewBox="0 0 24 24"><rect x="4.5" y="6.5" width="15" height="11" rx="1.5"/></svg>""",
+        ["circle"] = """<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>""",
+        ["line"] = """<svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/></svg>""",
+        ["arrow"] = """<svg viewBox="0 0 24 24"><line x1="4.5" y1="19.5" x2="19" y2="5"/><polyline points="11.5 4.5 19.5 4.5 19.5 12.5"/></svg>""",
+        ["connect"] = """<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.7"/><circle cx="18" cy="18" r="2.7"/><line x1="8" y1="8" x2="16" y2="16"/></svg>""",
+        ["eraser"] = """<svg viewBox="0 0 24 24"><line x1="6.5" y1="19.5" x2="17.5" y2="19.5"/><path d="M9.2 19.5l-4.3-4.3a1.8 1.8 0 010-2.5l7.4-7.4a1.8 1.8 0 012.5 0l3.4 3.4a1.8 1.8 0 010 2.5l-8.3 8.3z"/></svg>""",
+        ["undo"] = """<svg viewBox="0 0 24 24"><polyline points="2 5 2 11 8 11"/><path d="M4 15a9 9 0 102.2-9.2L2 11"/></svg>""",
+        ["redo"] = """<svg viewBox="0 0 24 24"><polyline points="22 5 22 11 16 11"/><path d="M20 15a9 9 0 10-2.2-9.2L22 11"/></svg>""",
+        ["grid"] = """<svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><line x1="3.5" y1="9.2" x2="20.5" y2="9.2"/><line x1="3.5" y1="14.8" x2="20.5" y2="14.8"/><line x1="9.2" y1="3.5" x2="9.2" y2="20.5"/><line x1="14.8" y1="3.5" x2="14.8" y2="20.5"/></svg>""",
+        ["map"] = """<svg viewBox="0 0 24 24"><path d="M1.8 6.2L9 3l6 3 7.2-3.2v14L15 20l-6-3-7.2 3.2z"/><line x1="9" y1="3" x2="9" y2="17"/><line x1="15" y1="6" x2="15" y2="20"/></svg>""",
+        ["upload"] = """<svg viewBox="0 0 24 24"><path d="M20.5 15.5v3a2 2 0 01-2 2h-13a2 2 0 01-2-2v-3"/><polyline points="7.5 8.5 12 4 16.5 8.5"/><line x1="12" y1="4" x2="12" y2="15"/></svg>""",
+        ["braces"] = """<svg viewBox="0 0 24 24"><path d="M8.5 3.5H8a2 2 0 00-2 2v3.3a2 2 0 01-2 2 2 2 0 012 2v3.2a2 2 0 002 2h.5"/><path d="M15.5 3.5h.5a2 2 0 012 2v3.3a2 2 0 002 2 2 2 0 00-2 2v3.2a2 2 0 01-2 2h-.5"/></svg>""",
+        ["fit"] = """<svg viewBox="0 0 24 24"><path d="M8.5 3.5h-3a2 2 0 00-2 2v3"/><path d="M15.5 3.5h3a2 2 0 012 2v3"/><path d="M8.5 20.5h-3a2 2 0 01-2-2v-3"/><path d="M15.5 20.5h3a2 2 0 002-2v-3"/></svg>""",
+        ["plus"] = """<svg viewBox="0 0 24 24"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg>""",
+        ["minus"] = """<svg viewBox="0 0 24 24"><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg>""",
+        ["copy"] = """<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>""",
+        ["duplicate"] = """<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/><line x1="14.5" y1="12.5" x2="14.5" y2="16.5"/><line x1="12.5" y1="14.5" x2="16.5" y2="14.5"/></svg>""",
+        ["paste"] = """<svg viewBox="0 0 24 24"><path d="M15.5 4.5h2a2 2 0 012 2v13a2 2 0 01-2 2h-11a2 2 0 01-2-2v-13a2 2 0 012-2h2"/><rect x="8.5" y="2.5" width="7" height="4" rx="1"/></svg>""",
+        ["pencil"] = """<svg viewBox="0 0 24 24"><path d="M16.8 3.7a2.2 2.2 0 013.1 3.1L8.2 18.5l-4.5 1.4 1.4-4.5z"/></svg>""",
+        ["layer-up"] = """<svg viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="6"/><polyline points="6 12 12 6 18 12"/><line x1="5" y1="21" x2="19" y2="21"/></svg>""",
+        ["layer-down"] = """<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="18"/><polyline points="6 12 12 18 18 12"/><line x1="5" y1="21" x2="19" y2="21"/></svg>""",
+        ["lock"] = """<svg viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 017 0V11"/></svg>""",
+        ["unlock"] = """<svg viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 016.8-1"/></svg>""",
+        ["eye"] = """<svg viewBox="0 0 24 24"><path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>""",
+        ["eye-off"] = """<svg viewBox="0 0 24 24"><path d="M9.9 5.9A10.4 10.4 0 0112 5.5c6 0 10 6.5 10 6.5a17.6 17.6 0 01-3.3 4.1"/><path d="M6.2 7.4A17 17 0 002 12s4 6.5 10 6.5a10 10 0 004.2-.9"/><line x1="3.5" y1="3.5" x2="20.5" y2="20.5"/></svg>""",
+        ["camera"] = """<svg viewBox="0 0 24 24"><path d="M4.5 8.7a2 2 0 012-2h1.2l1.1-1.9h6.4l1.1 1.9h1.2a2 2 0 012 2v8.1a2 2 0 01-2 2h-11a2 2 0 01-2-2z"/><circle cx="12" cy="12.5" r="3"/></svg>""",
+        ["trash"] = """<svg viewBox="0 0 24 24"><polyline points="4 7 20 7"/><path d="M6.5 7l1 13.5h9l1-13.5"/><path d="M9.5 7V4.5a1.5 1.5 0 011.5-1.5h2a1.5 1.5 0 011.5 1.5V7"/></svg>"""
+    };
+
+    private static MarkupString Icon(string name) =>
+        new(Icons.TryGetValue(name, out var svg) ? svg : "");
+
+    /// <summary>Заголовок контекстного меню: что выбралось (например «2 объекта»).</summary>
+    private string MenuTitle
+    {
+        get
+        {
+            var count = _menu?.Ids.Count ?? 0;
+            if (count == 0) return "Холст";
+            if (count == 1)
+            {
+                var t = _menu!.Info.FirstOrDefault()?.Type ?? "";
+                return t switch
+                {
+                    "note" => "Заметка",
+                    "text" => "Метка",
+                    "handout" => "Раздатка",
+                    "image" => "Изображение",
+                    "token" => "Токен",
+                    "shape" => "Фигура",
+                    "connection" => "Связь",
+                    _ => "Объект"
+                };
+            }
+            return $"Выбрано: {count}";
+        }
+    }
+
+    // ── Инициализация ──
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _initialized) return;
+        _initialized = true;
+
+        try
+        {
+            var board = await Api.GetCanvasAsync(CampaignId);
+            _permissions = board.Permissions;
+            _gridVisible = board.GridVisible;
+            _gridSize = board.GridSize;
+
+            _dotnetRef = DotNetObjectReference.Create(this);
+            var camera = await ReadCameraAsync();
+
+            await Js.InvokeVoidAsync("canvasInterop.init", _canvasId, _dotnetRef, new
+            {
+                objects = MapObjects(board.Objects),
+                gridVisible = board.GridVisible,
+                gridSize = board.GridSize,
+                canManage = board.Permissions.CanManage,
+                canCreateContent = board.Permissions.CanCreateContent,
+                userId = CurrentUserId,
+                userName = CurrentUserName,
+                ownActorIds = Actors.Where(a => a.IsOwn).Select(a => a.Id).ToList(),
+                camera
+            });
+
+            Realtime.CanvasChanged += OnCanvasChanged;
+            Realtime.CanvasPreview += OnCanvasPreview;
+            Realtime.CanvasCursor += OnCanvasCursor;
+            Realtime.PresenceChanged += OnPresenceChanged;
+            Realtime.Reconnected += OnReconnected;
+        }
+        catch (Exception ex)
+        {
+            _error = Display.Error(ex is ApiException api ? api.Code : ex.Message);
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_dotnetRef is not null)
+        {
+            _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setOwnActors",
+                Actors.Where(a => a.IsOwn).Select(a => a.Id).ToList());
+        }
+    }
+
+    private async Task<object?> ReadCameraAsync()
+    {
+        try
+        {
+            var raw = await Js.InvokeAsync<string?>("kaStorage.get", ViewKey);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var json = JsonSerializer.Deserialize<JsonElement>(raw);
+            return new
+            {
+                x = Num(json, "x"),
+                y = Num(json, "y"),
+                scale = Num(json, "scale", 1)
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ── Каркас: инструменты (ТЗ п. 3.1–3.5) ──
+
+    private void SetTool(string tool)
+    {
+        _tool = tool;
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setTool", tool);
+        StateHasChanged();
+    }
+
+    private void StartConnect() => SetTool("connect");
+
+    private void Undo() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "undo");
+    private void Redo() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "redo");
+    private void ZoomIn() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "zoomIn");
+    private void ZoomOut() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "zoomOut");
+    private void FitAll() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "fitToScreen");
+    private void ResetZoom() => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "resetZoom");
+    private void ToggleMinimap()
+    {
+        _minimap = !_minimap;
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setMinimapVisible", _minimap);
+        StateHasChanged();
+    }
+
+    private async Task ToggleGrid()
+    {
+        if (!CanManage) return;
+        _gridVisible = !_gridVisible;
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setBoard", _gridVisible, _gridSize);
+        try
+        {
+            await Api.SetCanvasGridAsync(CampaignId, new CanvasGridRequest(_gridVisible, _gridSize));
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+        StateHasChanged();
+    }
+
+    // ── Загрузка изображений (ТЗ п. 3.2: файл / drag-n-drop / буфер обмена) ──
+
+    private void PickImage()
+    {
+        if (!CanCreateContent) return;
+        SetTool("image");
+        _ = Js.InvokeVoidAsync("appInterop.clickFileInput", 0);
+    }
+
+    private async Task OnImageChosenAsync(InputFileChangeEventArgs e)
+    {
+        if (!CanCreateContent) return;
+        SetTool("select");
+        var file = e.File;
+        _busyHint = "Загружаем изображение…";
+        StateHasChanged();
+        try
+        {
+            await using var stream = file.OpenReadStream(5 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+
+            var upload = await Api.UploadCanvasImageAsync(CampaignId, new MemoryStream(ms.ToArray()), file.Name, file.ContentType);
+            await CreateImageObjectAsync(upload.Path, upload.FileName ?? file.Name, null, null);
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+        finally
+        {
+            _busyHint = null;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Создание объекта-изображения: после загрузки файла на сервер
+    /// (инструмент, drag-n-drop из JS или Ctrl+V — один и тот же путь).</summary>
+    private async Task CreateImageObjectAsync(string path, string fileName, double? x, double? y)
+    {
+        var z = await NextZAsync();
+        var pos = x is { } px && y is { } py
+            ? (X: px, Y: py)
+            : await ViewportCenterAsync();
+
+        var id = Guid.NewGuid();
+        var dto = new
+        {
+            id,
+            type = "image",
+            x = Math.Round(pos.X - 130), y = Math.Round(pos.Y - 90),
+            w = 260, h = 180,
+            z,
+            visibleToPlayers = CanManage ? false : true,
+            locked = false,
+            author = CurrentUserName,
+            createdBy = CurrentUserId,
+            data = new { imagePath = path, fileName },
+            _url = Api.CanvasFileUrl(path)
+        };
+
+        await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "addImage", dto);
+
+        try
+        {
+            await Api.CreateCanvasObjectAsync(CampaignId, new CanvasCreateRequest(
+                id, "image", dto.x, dto.y, 260, 180, z,
+                JsonSerializer.SerializeToElement(new { imagePath = path, fileName })));
+        }
+        catch (Exception ex)
+        {
+            await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "removeObjects", new[] { id });
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+    }
+
+    private async Task<int> NextZAsync()
+    {
+        try
+        {
+            return await Js.InvokeAsync<int>("canvasInterop.call", _canvasId, "nextZ");
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
+    private async Task<(double X, double Y)> ViewportCenterAsync()
+    {
+        try
+        {
+            // Движок знает реальный размер контейнера — точный центр видимой области в мировых координатах.
+            var c = await Js.InvokeAsync<JsonElement>("canvasInterop.call", _canvasId, "getViewportCenter");
+            return (Num(c, "x"), Num(c, "y"));
+        }
+        catch
+        {
+            try
+            {
+                var viewport = await Js.InvokeAsync<JsonElement>("canvasInterop.call", _canvasId, "getViewport");
+                return (-Num(viewport, "x") / Num(viewport, "scale", 1) + 400, -Num(viewport, "y") / Num(viewport, "scale", 1) + 300);
+            }
+            catch
+            {
+                return (0, 0);
+            }
+        }
+    }
+
+    // ── Токены (ТЗ п. 3.6: привязка к актору, двойной клик → карточка) ──
+
+    private async Task PlaceTokenAsync(ActorSummaryDto actor)
+    {
+        var point = _tokenPicker;
+        CloseTokenPicker();
+        if (point is null) return;
+
+        var z = await NextZAsync();
+        var id = Guid.NewGuid();
+        var dto = new
+        {
+            id,
+            type = "token",
+            x = Math.Round(point.WorldX - 32), y = Math.Round(point.WorldY - 32),
+            w = 64, h = 64,
+            z,
+            visibleToPlayers = CanManage ? false : true,
+            locked = false,
+            author = CurrentUserName,
+            createdBy = CurrentUserId,
+            data = new
+            {
+                actorId = actor.Id,
+                title = actor.Name,
+                color = actor.Type switch { "Monster" => "#5e3a3a", "Npc" => "#3a4a5e", _ => "#3a5e46" },
+                stroke = actor.Type switch { "Monster" => "#a04a4a", "Npc" => "#3f7fb5", _ => "#4f8f4f" }
+            },
+            _url = actor.HasPortrait ? Api.PortraitUrl(actor.Id) : null
+        };
+
+        await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "addToken", dto);
+
+        try
+        {
+            await Api.CreateCanvasObjectAsync(CampaignId, new CanvasCreateRequest(
+                id, "token", dto.x, dto.y, 64, 64, z,
+                JsonSerializer.SerializeToElement(new { actorId = actor.Id, title = actor.Name, color = dto.data.color, stroke = dto.data.stroke })));
+        }
+        catch (Exception ex)
+        {
+            await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "removeObjects", new[] { id });
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+    }
+
+    private void CloseTokenPicker()
+    {
+        _tokenPicker = null;
+        StateHasChanged();
+    }
+
+    // ── Импорт/экспорт (ТЗ п. 3.9) ──
+
+    private void PickImport()
+    {
+        _ = Js.InvokeVoidAsync("appInterop.clickFileInput", 1); // второй InputFile — JSON-импорт
+    }
+
+    private async Task OnImportChosenAsync(InputFileChangeEventArgs e)
+    {
+        _busyHint = "Импортируем холст…";
+        StateHasChanged();
+        try
+        {
+            await using var stream = e.File.OpenReadStream(10 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var raw = await reader.ReadToEndAsync();
+
+            var doc = JsonSerializer.Deserialize<JsonElement>(raw);
+            var board = doc.TryGetProperty("board", out var inner) ? inner : doc;
+
+            var request = new CanvasImportRequest(
+                board.TryGetProperty("gridVisible", out var gv) && gv.GetBoolean(),
+                board.TryGetProperty("gridSize", out var gs) ? gs.GetInt32() : 40,
+                ParseImportObjects(board));
+
+            await Api.ImportCanvasAsync(CampaignId, request);
+            await ShowToastAsync("Холст импортирован.");
+        }
+        catch (JsonException)
+        {
+            await ShowToastAsync("Не удалось разобрать JSON — это файл экспорта холста?");
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+        finally
+        {
+            _busyHint = null;
+            StateHasChanged();
+        }
+    }
+
+    private List<CanvasObjectDto> ParseImportObjects(JsonElement board)
+    {
+        var list = new List<CanvasObjectDto>();
+        if (!board.TryGetProperty("objects", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+
+        foreach (var item in arr.EnumerateArray())
+        {
+            try
+            {
+                list.Add(new CanvasObjectDto(
+                    item.TryGetProperty("id", out var idEl) && Guid.TryParse(idEl.GetString(), out var id) ? id : Guid.NewGuid(),
+                    item.GetProperty("type").GetString() ?? "note",
+                    Num(item, "x"), Num(item, "y"), Num(item, "w", 200), Num(item, "h", 120),
+                    (int)Num(item, "z"),
+                    item.TryGetProperty("visibleToPlayers", out var v) && v.GetBoolean(),
+                    item.TryGetProperty("locked", out var l) && l.GetBoolean(),
+                    null, null,
+                    item.TryGetProperty("data", out var dataEl) ? dataEl : JsonSerializer.SerializeToElement(new { }),
+                    DateTimeOffset.UtcNow));
+            }
+            catch
+            {
+                // битый элемент пропускаем — остальной холст импортируется
+            }
+        }
+
+        return list;
+    }
+
+    private async Task ExportJsonAsync()
+    {
+        try
+        {
+            var board = await Js.InvokeAsync<JsonElement>("canvasInterop.call", _canvasId, "exportJson");
+            var payload = JsonSerializer.Serialize(new
+            {
+                version = 3,
+                exportedAt = DateTimeOffset.UtcNow,
+                board
+            });
+            await Js.InvokeVoidAsync("canvasInterop.download", $"canvas-{CampaignId:N}.json", payload, false);
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+    }
+
+    private async Task ExportPngAsync()
+    {
+        try
+        {
+            var dataUrl = await Js.InvokeAsync<string>("canvasInterop.call", _canvasId, "exportPng");
+            await Js.InvokeVoidAsync("canvasInterop.download", $"canvas-{CampaignId:N}.png", dataUrl, true);
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+    }
+
+    // ── Контекстное меню (ТЗ п. 4.3) ──
+
+    /// <summary>Меню не выходит за границы холста: правый/нижний край прижимает его внутрь.</summary>
+    private string MenuStyle
+    {
+        get
+        {
+            var left = _menu!.X + 4;
+            var top = _menu.Y + 4;
+            if (_menu.Vw > 0) left = Math.Min(left, Math.Max(8, _menu.Vw - 250));
+            if (_menu.Vh > 0) top = Math.Min(top, Math.Max(8, _menu.Vh - 360));
+            return $"left:{left:0}px;top:{top:0}px;";
+        }
+    }
+
+    private string TokenPickerStyle
+    {
+        get
+        {
+            var left = _tokenPicker!.ScreenX + 8;
+            var top = _tokenPicker.ScreenY - 12;
+            if (_tokenPicker.Vw > 0) left = Math.Min(left, Math.Max(8, _tokenPicker.Vw - 260));
+            if (_tokenPicker.Vh > 0) top = Math.Clamp(top, 8, Math.Max(8, _tokenPicker.Vh - 120));
+            return $"left:{left:0}px;top:{top:0}px;";
+        }
+    }
+
+    private void CloseMenu()
+    {
+        _menu = null;
+        StateHasChanged();
+    }
+
+    private void DuplicateFromMenu()
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "duplicate", ids);
+    }
+
+    private void CopyFromMenu()
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "copySelection", ids);
+    }
+
+    private void PasteFromMenu()
+    {
+        CloseMenu();
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "pasteClipboard");
+    }
+
+    private void UndoFromMenu()
+    {
+        CloseMenu();
+        Undo();
+    }
+
+    private void SelectAllFromMenu()
+    {
+        CloseMenu();
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "selectAll");
+    }
+
+    private void ColorFromMenu(string color)
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        ids.ForEach(id => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setColor", id, color));
+    }
+
+    private void EditFromMenu()
+    {
+        var id = _menu?.Ids.FirstOrDefault();
+        CloseMenu();
+        if (id is { } single) _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "editObject", single);
+    }
+
+    private void ToFrontFromMenu()
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        ids.ForEach(id => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "bringToFront", id));
+    }
+
+    private void ToBackFromMenu()
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        ids.ForEach(id => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "sendToBack", id));
+    }
+
+    private void ToggleLockFromMenu()
+    {
+        var info = _menu?.Info.FirstOrDefault();
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        if (info is null) return;
+        ids.ForEach(id => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setLocked", id, !info.Locked));
+    }
+
+    private void ToggleVisibleFromMenu()
+    {
+        var info = _menu?.Info.FirstOrDefault();
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        if (info is null) return;
+        ids.ForEach(id => _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "setVisible", id, !info.Visible));
+    }
+
+    private void DeleteFromMenu()
+    {
+        var ids = _menu?.Ids ?? [];
+        CloseMenu();
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "deleteObjects", ids);
+    }
+
+    // ── Мост из движка (JSInterop) ──
+
+    /// <summary>Движок создал объект локально — сохраняем на сервере (идемпотентно по Id).</summary>
+    [JSInvokable]
+    public async Task OnCreate(JsonElement payload)
+    {
+        try
+        {
+            var id = Guid.Parse(payload.GetProperty("id").GetString()!);
+            await Api.CreateCanvasObjectAsync(CampaignId, new CanvasCreateRequest(
+                id,
+                payload.GetProperty("type").GetString() ?? "note",
+                Num(payload, "x"), Num(payload, "y"), Num(payload, "w", 200), Num(payload, "h", 120),
+                (int)Num(payload, "z"),
+                payload.TryGetProperty("data", out var data) ? data : JsonSerializer.SerializeToElement(new { })));
+        }
+        catch (Exception ex)
+        {
+            await OnSyncFailureAsync(ex);
+        }
+    }
+
+    /// <summary>Движок изменил геометрию или содержимое объекта.</summary>
+    [JSInvokable]
+    public async Task OnUpdate(JsonElement payload)
+    {
+        try
+        {
+            var id = Guid.Parse(payload.GetProperty("id").GetString()!);
+            await Api.UpdateCanvasObjectAsync(id, new CanvasUpdateRequest(
+                OptNum(payload, "x"),
+                OptNum(payload, "y"),
+                OptNum(payload, "w"),
+                OptNum(payload, "h"),
+                payload.TryGetProperty("z", out var z) ? z.GetInt32() : null,
+                payload.TryGetProperty("data", out var data) ? data : null,
+                payload.TryGetProperty("visibleToPlayers", out var v) ? v.GetBoolean() : null,
+                payload.TryGetProperty("locked", out var l) ? l.GetBoolean() : null));
+        }
+        catch (Exception ex)
+        {
+            await OnSyncFailureAsync(ex);
+        }
+    }
+
+    /// <summary>Мультивыделение сдвинуто одним жестом — один вызов batch-move.</summary>
+    [JSInvokable]
+    public async Task OnMove(JsonElement payload)
+    {
+        try
+        {
+            var ids = payload.GetProperty("ids").EnumerateArray()
+                .Select(i => Guid.TryParse(i.GetString(), out var g) ? g : Guid.Empty)
+                .Where(g => g != Guid.Empty).ToList();
+            if (ids.Count == 0) return;
+
+            await Api.MoveCanvasObjectsAsync(CampaignId, new CanvasMoveRequest(ids, Num(payload, "dx"), Num(payload, "dy")));
+        }
+        catch (Exception ex)
+        {
+            await OnSyncFailureAsync(ex);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnDelete(JsonElement payload)
+    {
+        try
+        {
+            foreach (var item in payload.EnumerateArray())
+            {
+                if (Guid.TryParse(item.GetString(), out var id))
+                {
+                    await Api.DeleteCanvasObjectAsync(id);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await OnSyncFailureAsync(ex);
+        }
+    }
+
+    /// <summary>Эфемерный кадр перетаскивания — только в эфир, БД не трогаем (ТЗ п. 6).</summary>
+    [JSInvokable]
+    public Task OnPreview(JsonElement payload)
+    {
+        var items = new List<CanvasPreviewItemDto>();
+        if (payload.TryGetProperty("items", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (Guid.TryParse(item.GetProperty("id").GetString(), out var id))
+                {
+                    items.Add(new CanvasPreviewItemDto(id, Num(item, "x"), Num(item, "y"), Num(item, "w"), Num(item, "h")));
+                }
+            }
+        }
+
+        var selected = ParseIds(payload, "selectedIds");
+        return Realtime.SendCanvasPreviewAsync(new CanvasPreviewDto(items, selected));
+    }
+
+    [JSInvokable]
+    public Task OnCursor(JsonElement payload)
+    {
+        var selected = ParseIds(payload, "selectedIds");
+        return Realtime.SendCursorAsync(new CanvasCursorDto(CurrentUserId, CurrentUserName, Num(payload, "x"), Num(payload, "y"), selected));
+    }
+
+    /// <summary>Позиция камеры — личное состояние, localStorage (ТЗ п. 3.1).</summary>
+    [JSInvokable]
+    public Task OnCamera(JsonElement payload)
+    {
+        var json = JsonSerializer.Serialize(payload);
+        return Js.InvokeVoidAsync("kaStorage.set", ViewKey, json).AsTask();
+    }
+
+    [JSInvokable]
+    public async Task OnTokenOpen(string actorId)
+    {
+        if (Guid.TryParse(actorId, out var id))
+        {
+            await OpenActorRequested.InvokeAsync(id);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnFilesDropped(JsonElement payload)
+    {
+        if (!CanCreateContent)
+        {
+            await ShowToastAsync("Хранитель не разрешил дополнять холст изображениями.");
+            return;
+        }
+
+        var x = Num(payload, "x");
+        var y = Num(payload, "y");
+        if (!payload.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) return;
+
+        _busyHint = "Загружаем изображения…";
+        StateHasChanged();
+        try
+        {
+            foreach (var file in files.EnumerateArray())
+            {
+                var name = file.TryGetProperty("name", out var n) ? n.GetString() ?? "image" : "image";
+                var contentType = file.TryGetProperty("contentType", out var ct) ? ct.GetString() ?? "image/png" : "image/png";
+                var base64 = file.TryGetProperty("base64", out var b) ? b.GetString() ?? "" : "";
+                if (base64.Length == 0) continue;
+
+                var bytes = Convert.FromBase64String(base64);
+                var upload = await Api.UploadCanvasImageAsync(CampaignId, new MemoryStream(bytes), name, contentType);
+                await CreateImageObjectAsync(upload.Path, upload.FileName ?? name, x, y);
+            }
+        }
+        catch (Exception ex)
+        {
+            await ShowToastAsync(Display.Error(ex is ApiException api ? api.Code : ex.Message));
+        }
+        finally
+        {
+            _busyHint = null;
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public void OnContextMenu(JsonElement payload)
+    {
+        var ids = ParseIds(payload, "ids");
+        var info = new List<MenuObjectInfo>();
+        if (payload.TryGetProperty("info", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (Guid.TryParse(item.GetProperty("id").GetString(), out var id))
+                {
+                    info.Add(new MenuObjectInfo(
+                        id,
+                        item.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "",
+                        item.TryGetProperty("author", out var a) ? a.GetString() ?? "" : "",
+                        item.TryGetProperty("locked", out var l) && l.GetBoolean(),
+                        item.TryGetProperty("visible", out var v) && v.GetBoolean()));
+                }
+            }
+        }
+
+        _menu = new MenuState(Num(payload, "x"), Num(payload, "y"), Num(payload, "vw"), Num(payload, "vh"), ids, info);
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnSelectionChanged(JsonElement payload)
+    {
+        // Выделение хранится в движке; Blazor перерисовка не нужна на каждый клик.
+    }
+
+    /// <summary>Инструмент сменился внутри движка (горячая клавиша, Esc,
+    /// авто-возврат после создания объекта) — синхронизируем подсветку кнопок.</summary>
+    [JSInvokable]
+    public void OnToolChanged(string tool)
+    {
+        if (_tool == tool) return;
+        _tool = tool;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Живой индикатор масштаба (движок шлёт не чаще ~4 раз в секунду).</summary>
+    [JSInvokable]
+    public void OnZoom(double scale)
+    {
+        var pct = Math.Clamp((int)Math.Round(scale * 100), 1, 999);
+        if (_zoomPct == pct) return;
+        _zoomPct = pct;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Переход доски «пустая ↔ есть объекты»: показываем/прячем подсказку.</summary>
+    [JSInvokable]
+    public void OnBoardEmpty(bool empty)
+    {
+        if (_boardEmpty == empty) return;
+        _boardEmpty = empty;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Горячие клавиши, у которых логика живёт в Blazor (права, InputFile).</summary>
+    [JSInvokable]
+    public void OnHotkey(string code)
+    {
+        switch (code)
+        {
+            case "KeyM":
+                ToggleMinimap();
+                break;
+            case "KeyG":
+                _ = ToggleGrid();
+                break;
+            case "KeyI":
+                PickImage();
+                break;
+            case "Escape":
+                // Esc закрывает всплывающие карточки холста — меню и выбор токена рендерит Blazor.
+                _menu = null;
+                _tokenPicker = null;
+                StateHasChanged();
+                break;
+        }
+    }
+
+    /// <summary>Клик инструментом «Токен»: показываем выбор актора у точки клика (ТЗ п. 4.3).</summary>
+    [JSInvokable]
+    public void OnPlaceToken(JsonElement payload)
+    {
+        _tokenPicker = new TokenPickerState(
+            Num(payload, "x"), Num(payload, "y"), Num(payload, "sx"), Num(payload, "sy"),
+            Num(payload, "vw"), Num(payload, "vh"));
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public async Task OnError(string code) => await ShowToastAsync(Display.Error(code));
+
+    // ── Реальное время (ТЗ п. 3.7: синхронизация и курсоры) ──
+
+    private void OnCanvasChanged(CanvasChangedDto dto)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                if (dto.Kind == "Delete")
+                {
+                    await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "removeObjects", dto.ObjectIds);
+                }
+                else if (dto.Kind == "Resync")
+                {
+                    await ResyncAsync();
+                }
+                else
+                {
+                    var objects = await Api.GetCanvasObjectsAsync(CampaignId, dto.ObjectIds);
+                    await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "applyObjects", MapObjects(objects));
+                    // Сервер отдаёт объекты с очисткой по ролям: то, что Хранитель скрыл
+                    // «от игроков», в выборке просто отсутствует — убираем такие локально.
+                    var fetched = objects.Select(o => o.Id).ToHashSet();
+                    var gone = dto.ObjectIds.Where(id => !fetched.Contains(id)).ToList();
+                    if (gone.Count > 0)
+                    {
+                        await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "removeObjects", gone);
+                    }
+                }
+            }
+            catch
+            {
+                // эфир потерян — при переподключении доска перечитывается целиком
+            }
+        });
+    }
+
+    private void OnCanvasPreview(CanvasPreviewDto dto) =>
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "applyPreview",
+            new { items = dto.Items.Select(i => new { id = i.Id, x = i.X, y = i.Y, w = i.W, h = i.H }), selectedIds = dto.SelectedIds });
+
+    private void OnCanvasCursor(CanvasCursorDto dto) =>
+        _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "showCursor",
+            dto.UserId, dto.Name, dto.X, dto.Y, dto.SelectedIds);
+
+    private void OnPresenceChanged(PresenceChangeDto dto)
+    {
+        if (!dto.Online)
+        {
+            _ = Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "hideCursor", dto.UserId);
+        }
+    }
+
+    /// <summary>Связь восстановилась: перечитываем доску целиком — конфликтов правок
+    /// за офлайн-период не останется (pull-фолбэк, ТЗ п. 6).</summary>
+    private void OnReconnected() => _ = InvokeAsync(ResyncAsync);
+
+    private async Task ResyncAsync()
+    {
+        try
+        {
+            var board = await Api.GetCanvasAsync(CampaignId);
+            _permissions = board.Permissions;
+            _gridVisible = board.GridVisible;
+            _gridSize = board.GridSize;
+            await Js.InvokeVoidAsync("canvasInterop.call", _canvasId, "resync", MapObjects(board.Objects), board.GridVisible, board.GridSize);
+            StateHasChanged();
+        }
+        catch
+        {
+            // сеть ещё недоступна — попробуем при следующем событии
+        }
+    }
+
+    // ── Служебное ──
+
+    private List<object> MapObjects(IReadOnlyList<CanvasObjectDto> objects) =>
+        objects.Select(MapObject).ToList();
+
+    private object MapObject(CanvasObjectDto dto)
+    {
+        string? url = null;
+        if (dto.Type == "image" && dto.Data.ValueKind == JsonValueKind.Object &&
+            dto.Data.TryGetProperty("imagePath", out var path) && path.ValueKind == JsonValueKind.String)
+        {
+            url = Api.CanvasFileUrl(path.GetString()!);
+        }
+        else if (dto.Type == "token" && dto.Data.ValueKind == JsonValueKind.Object &&
+                 dto.Data.TryGetProperty("actorId", out var actorEl) &&
+                 Guid.TryParse(actorEl.GetString(), out var actorId))
+        {
+            var actor = Actors.FirstOrDefault(a => a.Id == actorId);
+            if (actor is { HasPortrait: true })
+            {
+                url = Api.PortraitUrl(actorId);
+            }
+        }
+
+        return new
+        {
+            id = dto.Id,
+            type = dto.Type,
+            x = dto.X,
+            y = dto.Y,
+            w = dto.W,
+            h = dto.H,
+            z = dto.Z,
+            visibleToPlayers = dto.VisibleToPlayers,
+            locked = dto.Locked,
+            createdBy = dto.CreatedBy,
+            author = dto.Author,
+            data = dto.Data,
+            _url = url
+        };
+    }
+
+    private static List<Guid> ParseIds(JsonElement payload, string prop)
+    {
+        var result = new List<Guid>();
+        if (payload.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (Guid.TryParse(item.GetString(), out var id)) result.Add(id);
+            }
+        }
+        return result;
+    }
+
+    private static double Num(JsonElement e, string prop, double fallback = 0) =>
+        e.TryGetProperty(prop, out var v) && v.TryGetDouble(out var d) ? d : fallback;
+
+    private static double? OptNum(JsonElement e, string prop) =>
+        e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    private async Task ShowToastAsync(string message)
+    {
+        _toast = message;
+        StateHasChanged();
+        await Task.Delay(4000);
+        if (_toast == message)
+        {
+            _toast = null;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Сервер отклонил правку (права, блокировка, рассинхрон): доска перечитывается,
+    /// локальное оптимистичное состояние исправляется (ТЗ п. 7: арбитр — сервер).</summary>
+    private async Task OnSyncFailureAsync(Exception ex)
+    {
+        var code = ex is ApiException api ? api.Code : ex.Message;
+        if (code is "forbidden" or "locked" or "not_found")
+        {
+            await ResyncAsync();
+        }
+        else
+        {
+            await ShowToastAsync(Display.Error(code));
+        }
+    }
+
+    private static string Initials(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => parts[0][..1].ToUpperInvariant(),
+            _ => (parts[0][..1] + parts[^1][..1]).ToUpperInvariant()
+        };
+    }
+
+    public void Dispose()
+    {
+        Realtime.CanvasChanged -= OnCanvasChanged;
+        Realtime.CanvasPreview -= OnCanvasPreview;
+        Realtime.CanvasCursor -= OnCanvasCursor;
+        Realtime.PresenceChanged -= OnPresenceChanged;
+        Realtime.Reconnected -= OnReconnected;
+        _dotnetRef?.Dispose();
+        _dotnetRef = null;
+        _ = Js.InvokeVoidAsync("canvasInterop.dispose", _canvasId);
+    }
+}

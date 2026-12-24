@@ -131,20 +131,13 @@ else if (_campaign is not null)
             </aside>
 
             <div class="workspace-stage">
-                <div class="canvas-placeholder">
-                    <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                        <rect x="6" y="10" width="52" height="44" rx="4" stroke="currentColor" stroke-width="2" />
-                        <line x1="6" y1="24" x2="58" y2="24" stroke="currentColor" stroke-width="1.4" />
-                        <circle cx="20" cy="38" r="6" stroke="currentColor" stroke-width="1.6" />
-                        <rect x="34" y="32" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.6" />
-                    </svg>
-                    <h2>Бесконечный холст появится здесь</h2>
-                    <p>
-                        Фаза 3: HTML5 Canvas (Konva.js) через JSInterop, до 500 объектов при 60&nbsp;FPS,
-                        синхронизация через SignalR. Пока открывайте листы сыщиков и карточки NPC —
-                        они появятся как плавающие окна поверх этой области.
-                    </p>
-                </div>
+                @* Бесконечный холст (Фаза 3, ТЗ п. 4.3): Konva-поверхность + панель инструментов.
+                   Плавающие окна листов накладываются поверх холста (z-index). *@
+                <CanvasBoard CampaignId="Id"
+                             Actors="_actors"
+                             CurrentUserId="@(_currentUserId ?? Guid.Empty)"
+                             CurrentUserName="@_displayName"
+                             OpenActorRequested="OpenActorFromCanvasAsync" />
 
                 @* Плавающие окна: лист сыщика / карточка NPC (ТЗ п. 1.5, 1.6) *@
                 @foreach (var window in Ui.Windows)
@@ -209,6 +202,7 @@ else if (_campaign is not null)
     private HashSet<Guid> _onlineUserIds = [];
     private string _role = "Player";
     private Guid? _currentUserId;
+    private string _displayName = "участник";
 
     private List<InviteDto> _invites = [];
     private string _inviteRole = "Player";
@@ -232,6 +226,7 @@ else if (_campaign is not null)
         {
             var me = await Api.GetMeAsync();
             _currentUserId = Guid.TryParse(me.UserId, out var uid) ? uid : null;
+            _displayName = me.DisplayName ?? "участник";
 
             await ReloadCampaignCoreAsync();
 
@@ -371,6 +366,18 @@ else if (_campaign is not null)
         // Лист сыщика — шире карточек NPC/монстров (ТЗ п. 1.5/1.6).
         Ui.OpenActor(actor.Id, actor.Name, actor.Type == "Pc" ? 820 : 560, actor.Type == "Pc" ? 640 : 480);
         await Task.CompletedTask;
+    }
+
+    /// <summary>Двойной клик по токену на холсте открывает карточку актора (ТЗ п. 4.3).</summary>
+    private void OpenActorFromCanvasAsync(Guid actorId)
+    {
+        var actor = _actors.FirstOrDefault(a => a.Id == actorId);
+        if (actor is null)
+        {
+            return; // нет доступа или актор удалён — сервер токен уже почистил
+        }
+
+        Ui.OpenActor(actor.Id, actor.Name, actor.Type == "Pc" ? 820 : 560, actor.Type == "Pc" ? 640 : 480);
     }
 
     private async Task OnActorCreatedAsync(ActorSummaryDto actor)

@@ -68,7 +68,8 @@ public sealed record CampaignOptionsDto(
     bool AllowPlayerSelfRolls,
     bool ShareSheetsBetweenPlayers,
     string Visibility,
-    string Theme);
+    string Theme,
+    bool AllowPlayerCanvasEdits = false);
 
 /// <summary>null в любом поле — значение не изменяется.
 /// AccessPassword: null — пароль не менять; пустая строка — снять пароль;

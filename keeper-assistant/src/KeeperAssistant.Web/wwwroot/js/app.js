@@ -41,6 +41,14 @@ window.appInterop = {
         void el.offsetWidth; // перезапуск CSS-анимации
         el.classList.add("flash");
         setTimeout(function () { el.classList.remove("flash"); }, 1600);
+    },
+
+    // Скрытые InputFile холста (изображение — 0, JSON-импорт — последний).
+    // Открываем системный диалог выбора файла.
+    clickFileInput: function (index) {
+        var inputs = document.querySelectorAll(".canvas-surface input[type=file]");
+        var el = inputs[index >= 0 && index < inputs.length ? index : 0];
+        if (el) el.click();
     }
 };
 

@@ -196,6 +196,60 @@ public class ApiClient
     public async Task UndoVitalsAsync(Guid eventId) =>
         await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/journal/{eventId}/undo", null));
 
+    // ── Фаза 3: бесконечный холст (ТЗ п. 4.3) ──
+
+    public async Task<CanvasBoardDto> GetCanvasAsync(Guid campaignId) =>
+        await ReadAsync<CanvasBoardDto>(await _http.GetAsync($"/api/campaigns/{campaignId}/canvas"));
+
+    /// <summary>Дозагрузка изменившихся объектов после canvasChanged (свои, очищенные копии).</summary>
+    public async Task<List<CanvasObjectDto>> GetCanvasObjectsAsync(Guid campaignId, IReadOnlyList<Guid> ids)
+    {
+        var query = string.Join("&", ids.Select(i => $"ids={i}"));
+        return await ReadAsync<List<CanvasObjectDto>>(await _http.GetAsync($"/api/campaigns/{campaignId}/canvas/objects?{query}"));
+    }
+
+    public async Task<CanvasObjectDto> CreateCanvasObjectAsync(Guid campaignId, CanvasCreateRequest request) =>
+        await ReadAsync<CanvasObjectDto>(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/canvas/objects", request));
+
+    public async Task<CanvasObjectDto> UpdateCanvasObjectAsync(Guid objectId, CanvasUpdateRequest request) =>
+        await ReadAsync<CanvasObjectDto>(await WriteAsync(HttpMethod.Post, $"/api/canvas/objects/{objectId}/update", request));
+
+    public async Task<List<Guid>> DeleteCanvasObjectAsync(Guid objectId) =>
+        (await ReadAsync<DeletedCanvasDto>(await WriteAsync(HttpMethod.Post, $"/api/canvas/objects/{objectId}/delete", null))).Removed.ToList();
+
+    public async Task MoveCanvasObjectsAsync(Guid campaignId, CanvasMoveRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/canvas/move", request));
+
+    public async Task SetCanvasGridAsync(Guid campaignId, CanvasGridRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/canvas/grid", request));
+
+    public async Task ImportCanvasAsync(Guid campaignId, CanvasImportRequest request) =>
+        await ReadEmptyAsync(await WriteAsync(HttpMethod.Post, $"/api/campaigns/{campaignId}/canvas/import", request));
+
+    public async Task<string> ExportCanvasAsync(Guid campaignId) =>
+        await (await _http.GetAsync($"/api/campaigns/{campaignId}/canvas/export")).Content.ReadAsStringAsync();
+
+    /// <summary>Изображение холста: multipart с антифоргери-заголовком (ТЗ п. 4.3).</summary>
+    public async Task<CanvasUploadResultDto> UploadCanvasImageAsync(Guid campaignId, Stream content, string fileName, string contentType)
+    {
+        await AttachXsrfAsync();
+        using var form = new MultipartFormDataContent();
+        var streamContent = new StreamContent(content);
+        streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(streamContent, "file", fileName);
+
+        using var response = await _http.PostAsync($"/api/campaigns/{campaignId}/canvas/images", form);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await ToExceptionAsync(response);
+        }
+
+        return (await response.Content.ReadFromJsonAsync<CanvasUploadResultDto>(Json))!;
+    }
+
+    /// <summary>URL выдачи изображения холста (путь из Data.ImagePath).</summary>
+    public string CanvasFileUrl(string imagePath) => $"/api/canvas/files/{imagePath["uploads/canvas/".Length..]}";
+
     // ── Транспорт ──
 
     /// <summary>

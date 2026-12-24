@@ -65,4 +65,19 @@ public sealed class SignalrRealtimeBroadcaster(IHubContext<CampaignHub> hub, ILo
             logger.LogWarning(ex, "Не удалось разослать suggestionsChanged кампании {CampaignId}", campaignId);
         }
     }
+
+    public async Task CanvasObjectsChangedAsync(Guid campaignId, CanvasChangeKind kind, IReadOnlyList<Guid> objectIds, CancellationToken ct = default)
+    {
+        try
+        {
+            await hub.Clients.Group(CampaignHub.GroupName(campaignId))
+                .SendAsync("canvasChanged", new CanvasChangedDto(kind.ToString(), objectIds), ct);
+        }
+        catch (Exception ex)
+        {
+            // Холст — не единственный источник правды: клиенты также перечитывают доску
+            // при переподключении (фолбэк на pull-модель, ТЗ п. 6).
+            logger.LogWarning(ex, "Не удалось разослать canvasChanged кампании {CampaignId}", campaignId);
+        }
+    }
 }

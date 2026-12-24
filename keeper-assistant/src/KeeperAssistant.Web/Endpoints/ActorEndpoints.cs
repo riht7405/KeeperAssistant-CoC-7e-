@@ -4,6 +4,7 @@ using KeeperAssistant.Domain.Enums;
 using KeeperAssistant.Domain.Models;
 using KeeperAssistant.Domain.Rules;
 using KeeperAssistant.Domain.Templates;
+using KeeperAssistant.Infrastructure.Realtime;
 using KeeperAssistant.Infrastructure.Services;
 using Microsoft.AspNetCore.Antiforgery;
 using System.Security.Claims;
@@ -319,13 +320,24 @@ public static class ActorEndpoints
     }
 
     private static async Task<IResult> DeleteAsync(
-        HttpContext http, Guid id, ClaimsPrincipal user, ActorService actors, IAntiforgery antiforgery)
+        HttpContext http, Guid id, ClaimsPrincipal user, ActorService actors, CanvasService canvas,
+        IRealtimeBroadcaster broadcaster, IAntiforgery antiforgery)
     {
         var xsrfError = await ValidateAntiforgeryAsync(http, antiforgery);
         if (xsrfError is not null) return Error(400, xsrfError);
 
         var userId = GetUserId(user);
         if (userId is null) return Error(401, "unauthorized");
+
+        var forUser = await actors.GetForUserAsync(id, userId.Value);
+        if (forUser is null || forUser.Value.Access != ActorAccess.Keeper) return Error(403, "forbidden");
+
+        // Токены актора на холсте и связи с ними уходят вместе с актором (Фаза 3).
+        var removedCanvas = await canvas.DeleteTokensOfActorAsync(forUser.Value.Actor.CampaignId, id);
+        if (removedCanvas.Count > 0)
+        {
+            await broadcaster.CanvasObjectsChangedAsync(forUser.Value.Actor.CampaignId, CanvasChangeKind.Delete, removedCanvas);
+        }
 
         return await actors.DeleteAsync(id, userId.Value)
             ? Results.Json(new { ok = true })

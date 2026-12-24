@@ -199,6 +199,92 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
                     b.ToTable("campaign_members", (string)null);
                 });
 
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.CanvasBoard", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("CampaignId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GridSize")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("GridVisible")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CampaignId")
+                        .IsUnique();
+
+                    b.ToTable("canvas_boards", (string)null);
+                });
+
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.CanvasObject", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("BoardId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedByName")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("H")
+                        .HasColumnType("REAL");
+
+                    b.Property<bool>("Locked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("VisibleToPlayers")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("W")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("X")
+                        .HasColumnType("REAL");
+
+                    b.Property<double>("Y")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("Z")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BoardId");
+
+                    b.HasIndex("BoardId", "Type");
+
+                    b.ToTable("canvas_objects", (string)null);
+                });
+
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.DiceRoll", b =>
                 {
                     b.Property<Guid>("Id")
@@ -700,6 +786,8 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
                         {
                             b1.Property<Guid>("CampaignId");
 
+                            b1.Property<bool>("AllowPlayerCanvasEdits");
+
                             b1.Property<bool>("AllowPlayerSelfRolls");
 
                             b1.Property<string>("Edition")
@@ -764,6 +852,80 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
                     b.Navigation("Campaign");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.CanvasBoard", b =>
+                {
+                    b.HasOne("KeeperAssistant.Domain.Entities.Campaign", "Campaign")
+                        .WithOne()
+                        .HasForeignKey("KeeperAssistant.Domain.Entities.CanvasBoard", "CampaignId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Campaign");
+                });
+
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.CanvasObject", b =>
+                {
+                    b.HasOne("KeeperAssistant.Domain.Entities.CanvasBoard", "Board")
+                        .WithMany("Objects")
+                        .HasForeignKey("BoardId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.OwnsOne("KeeperAssistant.Domain.Models.CanvasObjectData", "Data", b1 =>
+                        {
+                            b1.Property<Guid>("CanvasObjectId");
+
+                            b1.Property<Guid?>("ActorId");
+
+                            b1.Property<string>("Color")
+                                .HasMaxLength(32);
+
+                            b1.Property<string>("FileName")
+                                .HasMaxLength(128);
+
+                            b1.Property<int>("FontSize");
+
+                            b1.Property<Guid?>("FromId");
+
+                            b1.Property<string>("ImagePath")
+                                .HasMaxLength(256);
+
+                            b1.PrimitiveCollection<string>("Points");
+
+                            b1.Property<string>("Shape")
+                                .HasMaxLength(16);
+
+                            b1.Property<string>("Stroke")
+                                .HasMaxLength(32);
+
+                            b1.Property<int>("StrokeWidth");
+
+                            b1.Property<string>("Text")
+                                .HasMaxLength(4096);
+
+                            b1.Property<string>("Title")
+                                .HasMaxLength(128);
+
+                            b1.Property<Guid?>("ToId");
+
+                            b1.HasKey("CanvasObjectId");
+
+                            b1.ToTable("canvas_objects");
+
+                            b1
+                                .ToJson("Data")
+                                .HasColumnType("TEXT");
+
+                            b1.WithOwner()
+                                .HasForeignKey("CanvasObjectId");
+                        });
+
+                    b.Navigation("Board");
+
+                    b.Navigation("Data")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.DiceRoll", b =>
@@ -843,6 +1005,11 @@ namespace KeeperAssistant.Infrastructure.Persistence.Migrations
                     b.Navigation("Invites");
 
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("KeeperAssistant.Domain.Entities.CanvasBoard", b =>
+                {
+                    b.Navigation("Objects");
                 });
 
             modelBuilder.Entity("KeeperAssistant.Domain.Entities.User", b =>

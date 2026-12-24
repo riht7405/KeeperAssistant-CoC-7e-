@@ -889,5 +889,11 @@ public class RollServiceTests : IDisposable
             Events.Add("suggestionsChanged");
             return Task.CompletedTask;
         }
+
+        public Task CanvasObjectsChangedAsync(Guid campaignId, CanvasChangeKind kind, IReadOnlyList<Guid> objectIds, CancellationToken ct = default)
+        {
+            Events.Add("canvasChanged:" + kind);
+            return Task.CompletedTask;
+        }
     }
 }

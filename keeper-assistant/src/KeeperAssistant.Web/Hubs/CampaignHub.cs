@@ -123,6 +123,42 @@ public sealed class CampaignHub(
         }
     }
 
+    // ── Фаза 3: эфемерные кадры холста (ТЗ п. 6: синхронизация позиций и курсоров) ──
+
+    /// <summary>
+    /// Живое перетаскивание объектов: промежуточные позиции рассылаются остальным
+    /// участникам как превью и в БД не пишутся — итоговая геометрия сохраняется
+    /// через API (POST /canvas/…/update) и разносится canvasChanged. Ограничение
+    /// размера батча — защита от разгона эфира недобросовестным клиентом.
+    /// </summary>
+    public async Task SendCanvasPreview(CanvasPreviewDto preview)
+    {
+        if (preview.Items.Count > 64) return;
+
+        var campaignId = ParseCampaignId();
+        if (campaignId is null) return;
+
+        await Clients.OthersInGroup(GroupName(campaignId.Value))
+            .SendAsync("canvasPreview", preview, Context.ConnectionAborted);
+    }
+
+    /// <summary>Курсор участника: позиция в мировых координатах + выделение (подсветка, ТЗ п. 4.3).</summary>
+    public async Task SendCursor(CanvasCursorDto cursor)
+    {
+        var campaignId = ParseCampaignId();
+        if (campaignId is null) return;
+
+        // Имя и идентификатор берём из клейма сессии, а не из payload — клиент не может представиться другим.
+        var name = Context.User?.FindFirstValue(ClaimTypes.Name) ?? "участник";
+        var fixedCursor = cursor with { Name = name, UserId = ParseUserId() ?? cursor.UserId };
+
+        await Clients.OthersInGroup(GroupName(campaignId.Value))
+            .SendAsync("canvasCursor", fixedCursor, Context.ConnectionAborted);
+    }
+
+    private Guid? ParseUserId() =>
+        Guid.TryParse(Context.User?.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
     private Guid? ParseCampaignId() =>
         Guid.TryParse(Context.GetHttpContext()?.Request.Query["campaignId"].FirstOrDefault(), out var id) ? id : null;
 

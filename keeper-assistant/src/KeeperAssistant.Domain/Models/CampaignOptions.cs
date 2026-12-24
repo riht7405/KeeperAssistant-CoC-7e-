@@ -19,6 +19,11 @@ public sealed class CampaignOptions
     /// <summary>Разрешить игрокам самостоятельные броски (ТЗ п. 4.6).</summary>
     public bool AllowPlayerSelfRolls { get; set; } = true;
 
+    /// <summary>Игроки могут дополнять холст заметками, текстами и изображениями
+    /// (ТЗ п. 4.3: «добавлять заметки — по настройке»; перемещение токена своего
+    /// сыщика разрешено всегда и от этой настройки не зависит).</summary>
+    public bool AllowPlayerCanvasEdits { get; set; } = false;
+
     /// <summary>Видимость листов сыщиков между игроками (ТЗ п. 4.1).</summary>
     public bool ShareSheetsBetweenPlayers { get; set; } = false;
 

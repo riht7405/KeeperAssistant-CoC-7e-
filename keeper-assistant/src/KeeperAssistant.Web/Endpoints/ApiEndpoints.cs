@@ -163,7 +163,8 @@ public static class ApiEndpoints
                 campaign.Options.AllowPlayerSelfRolls,
                 campaign.Options.ShareSheetsBetweenPlayers,
                 campaign.Options.Visibility,
-                campaign.Options.Theme),
+                campaign.Options.Theme,
+                campaign.Options.AllowPlayerCanvasEdits),
             campaign.CreatedAt, campaign.UpdatedAt, memberDtos, inviteDtos,
             campaign.AccessPasswordHash is not null);
 
@@ -193,7 +194,8 @@ public static class ApiEndpoints
                 AllowPlayerSelfRolls = dto.AllowPlayerSelfRolls,
                 ShareSheetsBetweenPlayers = dto.ShareSheetsBetweenPlayers,
                 Visibility = dto.Visibility,
-                Theme = dto.Theme
+                Theme = dto.Theme,
+                AllowPlayerCanvasEdits = dto.AllowPlayerCanvasEdits
             };
         }
 

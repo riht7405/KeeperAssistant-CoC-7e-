@@ -54,6 +54,10 @@
                 Листы сыщиков видны другим игрокам (если Хранитель открыл лист)
             </label>
             <label class="flag-row">
+                <input type="checkbox" @bind="_playerCanvas" />
+                Игроки могут дополнять холст заметками, текстами и изображениями (токен своего сыщика можно двигать всегда)
+            </label>
+            <label class="flag-row">
                 <input type="checkbox" @bind="_byLink" />
                 Видна по ссылке-приглашению (иначе — только участникам)
             </label>
@@ -105,6 +109,7 @@
     private bool _luckEnabled = true;
     private bool _selfRolls = true;
     private bool _shareSheets;
+    private bool _playerCanvas;
     private bool _byLink;
     private bool _hasPassword;
     private string _accessPassword = "";
@@ -122,6 +127,7 @@
         _luckEnabled = Campaign.Options.LuckEnabled;
         _selfRolls = Campaign.Options.AllowPlayerSelfRolls;
         _shareSheets = Campaign.Options.ShareSheetsBetweenPlayers;
+        _playerCanvas = Campaign.Options.AllowPlayerCanvasEdits;
         _byLink = Campaign.Visibility == "byLink";
         _hasPassword = Campaign.HasAccessPassword;
     }
@@ -148,7 +154,8 @@
                     _selfRolls,
                     _shareSheets,
                     _byLink ? "byLink" : "private",
-                    Campaign.Options.Theme),
+                    Campaign.Options.Theme,
+                    _playerCanvas),
                 accessPassword));
 
             // Перезагрузка данных кампании на странице — и закрытие окна.

@@ -30,6 +30,11 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
     public DbSet<JournalEvent> JournalEvents => Set<JournalEvent>();
 
+    // ── Фаза 3: бесконечный холст (ТЗ п. 5: Canvas, CanvasObject) ──
+    public DbSet<CanvasBoard> CanvasBoards => Set<CanvasBoard>();
+
+    public DbSet<CanvasObject> CanvasObjects => Set<CanvasObject>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
